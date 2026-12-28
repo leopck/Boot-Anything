@@ -89,7 +89,7 @@ function hardwareTable(hardware) {
     rows("Mainboard", [hardware.board].filter(Boolean)),
     rows("BIOS", [hardware.bios].filter(Boolean)),
     rows("Processor", hardware.processors.map((cpu) => join(cpu.model, cpu.cores && plural(cpu.cores, "core")))),
-    rows("Memory", hardware.modules.map((module) => join(`${module.slot}: ${module.size} ${module.kind}`, module.speed_mts && `${module.speed_mts} MT/s`, `${module.maker} ${module.part}`.trim()))),
+    rows("Memory", hardware.modules.map((module) => join(`${module.slot}: ${module.size} ${module.kind}`.trim(), module.speed_mts && `${module.speed_mts} MT/s`, `${module.maker} ${module.part}`.trim()))),
     rows("Disks", hardware.disks.map((disk) => h("span", { class: disk.health === "failing" ? "bad-text" : "" },
       join(`${disk.name}, ${disk.size}`, disk.serial && `serial ${disk.serial}`, HEALTH[disk.health], CONTENT[disk.content], disk.temperature_c && `${disk.temperature_c} °C`)))),
     rows("Network", hardware.adapters.map((adapter) => join(adapter.mac, adapter.is_boot && "started from this one"))),

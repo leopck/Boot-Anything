@@ -4,8 +4,9 @@ With Secure Boot on, a PC starts only programs that carry a signature it trusts.
 Microsoft's keys and nothing else. BootDeck's own iPXE has the graphical menu, so it cannot carry a
 signature: a signature covers one exact file, and changing a single byte breaks it.
 
-So BootDeck starts every UEFI PC with the iPXE that the iPXE project builds and signs, and hands
-over to its own iPXE wherever the PC allows it.
+So there is an option under **Settings**, then **Preferences**, which is off at first. With it,
+BootDeck starts every UEFI PC with the iPXE that the iPXE project builds and signs, and hands over
+to its own iPXE wherever the PC allows it. Without it, turn Secure Boot off on each PC.
 
 ```mermaid
 flowchart LR

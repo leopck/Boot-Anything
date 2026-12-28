@@ -10,6 +10,10 @@ Many PCs can start the same Windows 11 from your server, as in a cyber cafe or a
 > [!NOTE]
 > This is new. It was tested with virtual PCs; try it with one PC before you rely on it. The parts it uses, network disks (iSCSI) and Microsoft's own setup tools, are what other diskless systems use too.
 
+| On the PC | On the server |
+|---|---|
+| ![The boot menu with Windows under Desktops](images/desktops-menu.png) | ![The dashboard, with two PCs that run the same Windows](images/dashboard.png) |
+
 ## What you need
 
 - **PCs that support Windows 11,** with UEFI and a built-in network port on a cable. USB network adapters are not a good fit: Windows can lose them, and with them its disk, for example when it shuts down.
@@ -63,7 +67,7 @@ If Windows has no driver for an adapter, unpack the driver from the maker, put t
 - **Turn automatic updates off in the image,** and update it yourself from time to time. Otherwise every PC downloads the same updates at every start, and forgets them. An update can also replace the driver of the network adapter; if Windows then does not start any more, throw the changes away or go back a version.
 - **Anyone at a PC can do what its Windows user may do,** until the next start.
 - **Room for changes:** a PC that copies 50 GB to its desktop needs 50 GB on the server until its next start. The dashboard warns when space runs low.
-- **Speed:** one server handled 40 busy virtual PCs at about 700 MB/s in a test. With a 1 Gb/s cable, the network is the limit at about 110 MB/s for all PCs together, so a room with many PCs wants a server with 2.5 or 10 Gb/s.
+- **Speed:** the server itself reached about 900 MB/s in a test on one computer. With a 1 Gb/s cable, the network is the limit at about 110 MB/s for all PCs together, so a room with many PCs wants a server with 2.5 or 10 Gb/s.
 
 ## Safety
 

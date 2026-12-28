@@ -97,6 +97,18 @@ mountvol S: /D
 
 When you choose **Start from disk** in BootDeck's menu, the PC goes on to its next boot entry, usually Windows.
 
+## Can it live on the network card itself?
+
+Rarely, and it is not worth the risk. The PC's own disk, as above, gives the same result.
+
+- **Wi-Fi cards:** no. PC firmware does not start anything from them.
+- **Built-in network ports,** in laptops and on most mainboards: their boot program is part of the
+  BIOS. Changing it means changing the BIOS, which can leave a PC that does not turn on any more,
+  and many PCs refuse a changed BIOS.
+- **Separate network cards:** some have a flash chip for this, for example many from Intel. The
+  iPXE project explains [how to write iPXE to them](https://ipxe.org/howto/romburning). With Secure
+  Boot on, the PC ignores such a program unless it is signed.
+
 ## Reach BootDeck over the internet
 
 The files under `/boot/` on your BootDeck server are open to everybody on your network, because a PC that is starting cannot sign in. They contain the Ubuntu password and the password of the Windows file share. They must never be put on the internet as they are.

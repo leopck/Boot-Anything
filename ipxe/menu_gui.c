@@ -2591,8 +2591,9 @@ void menu_gui_draw ( struct dynamic_ui *dynui __unused, unsigned int current,
 	if ( view.first ) {
 		view.first = 0;
 		page_enter ( current );
-		draw_first();
+		/* Before drawing, or the panel shows the picture of the last menu */
 		picture_select();
+		draw_first();
 		return;
 	}
 	if ( current != view.current )

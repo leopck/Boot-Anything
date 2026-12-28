@@ -79,7 +79,7 @@ You can change everything later under **Settings**. Computers that are already r
 
 The dashboard shows the computer as soon as it asks to start:
 
-![The dashboard, following three computers as they start](docs/images/dashboard.png)
+![The dashboard, with two computers that run Windows from the server](docs/images/dashboard.png)
 
 ## What you can start
 
