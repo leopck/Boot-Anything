@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .app import BOOT_FILES, BootDeck
 from .catalog import BY_ID
+from .downloads import WINDOWS
 from .settings import SettingsError
 
 log = logging.getLogger(__name__)
@@ -165,6 +166,8 @@ class Handler(BaseHTTPRequestHandler):
             if name == "user-data":
                 computers.request_seed(mac, address)
             return self._send_text(self.bootdeck.seed(name))
+        if folder == "windows":
+            return self._send_text(self.bootdeck.file_share.render(name))
         if folder == "systems":
             system_id, _, file = name.partition("/")
             if system_id not in BY_ID:
@@ -193,11 +196,13 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/systems/([a-z-]+)/(download|cancel|remove)", path)
         if path == "/api/settings":
             self.bootdeck.change_settings(values)
+        elif path == "/api/windows":
+            self.bootdeck.add_windows(str(values.get("link") or ""), str(values.get("file") or ""))
         elif path == "/api/network/accept":
             self.bootdeck.accept_network()
         elif path == "/api/pause":
             self.bootdeck.pause(bool(values.get("paused")))
-        elif match and match[1] in BY_ID and BY_ID[match[1]].is_downloaded:
+        elif match and match[1] in BY_ID and BY_ID[match[1]].is_downloaded and match.groups() != (WINDOWS, "download"):
             actions[match[2]](match[1])
         else:
             return self._send_error(HTTPStatus.NOT_FOUND)

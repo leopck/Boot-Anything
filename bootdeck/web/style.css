@@ -161,6 +161,12 @@ dd { margin: 0; }
 .preview-panel strong { font-size: 20px; }
 .preview-panel p { margin: 4px 0 0; color: var(--muted); font-size: 16px; }
 
+.windows { margin: 12px 0 0 40px; }
+.windows ol { margin: 0 0 14px; padding-left: 20px; }
+.inline { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.inline input { flex: 1 1 260px; width: auto; }
+a { color: var(--accent); }
+
 /* Dashboard */
 
 .status { margin: 16px 0 8px; padding: 28px 32px; border-radius: 18px; background: var(--panel); }

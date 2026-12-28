@@ -1,8 +1,8 @@
-# BootDeck for Linux servers. It must share the host's network: see compose.yaml.
+# BootDeck for Linux servers. 7zip and samba are for Windows. It must share the host's network: see compose.yaml.
 FROM python:3.13-slim-trixie
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends dnsmasq-base iproute2 libarchive-tools \
+    && apt-get install -y --no-install-recommends 7zip dnsmasq-base iproute2 libarchive-tools samba \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

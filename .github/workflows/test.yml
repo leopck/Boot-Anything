@@ -21,6 +21,7 @@ jobs:
       - run: python -W error -m unittest discover tests
 
   macos:
+    if: ${{ !github.event.repository.private }} # Private repositories have no free macOS runners.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

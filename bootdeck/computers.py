@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import fileshare
 from .catalog import BY_ID, Kind
 
 MAX_COMPUTERS = 50
@@ -20,6 +21,9 @@ STUCK_AFTER_S = {"asked": 25, "boot_file": 45, "loading": 150}
 
 PXE_REQUEST = re.compile(r"PXE\(\S+\) (?:\S+ )?([0-9a-f]{2}(?::[0-9a-f]{2}){5}) proxy")
 FILE_SENT = re.compile(r"sent \S*/(snponly\.efi|undionly\.kpxe) to (\S+)")
+
+
+WINDOWS = BY_ID["windows"].label
 
 
 class Stage(enum.IntEnum):
@@ -56,6 +60,9 @@ class Computer:
         if self.stage is Stage.BOOT_FILE and waited_s > STUCK_AFTER_S["boot_file"]:
             return ("It has the boot file but never opened the menu. Turn off Secure Boot in its BIOS settings. "
                     "If that is done, check that this server's firewall allows TCP connections.")
+        if self.stage is Stage.LOADING and self.system == WINDOWS and waited_s > STUCK_AFTER_S["loading"]:
+            return ("The Windows setup has not reached this server's files. Look at the computer's screen, and check "
+                    f"that this server's firewall allows TCP port {fileshare.PORT}.")
         if self.stage is Stage.LOADING and waited_s > STUCK_AFTER_S["loading"]:
             return ("It loaded the system, which then went quiet. In the boot menu, open Repair, "
                     "then \"If a system freezes\", and try Safe graphics.")
@@ -122,6 +129,13 @@ class Computers:
         with self._lock:
             computer = self._step(mac, Stage.STARTED)
             computer.address, computer.system = address, name[:80]
+
+    def connect_windows(self, address: str) -> None:
+        """The Windows setup opened the file share. It may use another address than the menu did."""
+        with self._lock:
+            waiting = [c for c in self._by_mac.values() if c.stage is Stage.LOADING and c.system == WINDOWS]
+            for computer in sorted(waiting, key=lambda c: c.address != address)[:1]:
+                self._step(computer.mac, Stage.STARTED).address = address
 
     def request_seed(self, mac: str, address: str) -> None:
         """Ubuntu asked for its settings, which it does just before its login screen."""

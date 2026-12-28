@@ -21,6 +21,7 @@ let state = null;
 let draft = null; // The settings being edited, or null while the dashboard is shown.
 let step = 0;
 let shown = ""; // What the dashboard shows, to redraw it only after a change.
+let windowsLink = ""; // Kept here, because the dashboard is redrawn while somebody types.
 const open = new Set(); // Names of the <details> that are open.
 
 // Building the page
@@ -271,6 +272,7 @@ function facts(system) {
   const parts = [system.download ? `${size(system.size_mb * 1e6)} on this server` : "Loads from the internet"];
   if (system.download && system.needs_internet) parts.push("also needs internet");
   if (system.memory_gb) parts.push(`needs ${system.memory_gb} GB of memory`);
+  if (system.id === "windows") parts.push("asks for Microsoft's ISO after this setup");
   return parts.join(", ");
 }
 
@@ -499,20 +501,47 @@ function systemsSection() {
       leftover.map((system) => systemRow(system, false))));
 }
 
+/** How to get Windows, which only Microsoft may give out. */
+function windowsGuide() {
+  const files = state.windows.iso_files;
+  const start = (event) => {
+    event.preventDefault();
+    act("/api/windows", { link: windowsLink });
+  };
+  return h("div", { class: "windows" },
+    h("ol", {},
+      h("li", {}, "Open ", h("a", { href: "https://www.microsoft.com/software-download/windows11", target: "_blank", rel: "noreferrer" },
+        "Microsoft's Windows 11 page"), " and find \"Disk Image (ISO) for x64 devices\"."),
+      h("li", {}, "Choose the edition and a language, and confirm each one."),
+      h("li", {}, "Right-click \"64-bit Download\", copy the link and paste it here. It works for 24 hours.")),
+    h("form", { class: "inline", onsubmit: start },
+      h("input", {
+        type: "url", id: "windows-link", value: windowsLink, "aria-label": "Link from Microsoft",
+        placeholder: "https://software.download.prss.microsoft.com/…", autocomplete: "off",
+        oninput: (event) => { windowsLink = event.target.value; },
+      }),
+      h("button", { type: "submit", id: "windows-start" }, "Download")),
+    files.length
+      ? files.map((file) => h("p", {}, `Found ${file}. `, h("button", { class: "link", id: `iso-${file}`, onclick: () => act("/api/windows", { file }) }, "Use this file")))
+      : h("p", { class: "hint" }, "Already have the ISO file? Put it in the data/iso folder on this server, and it shows up here."));
+}
+
 function systemRow(system, inMenu) {
   const download = system.download;
+  const isWindows = system.id === "windows";
+  const needsIso = isWindows && inMenu && ["missing", "failed"].includes(download.state);
   const button = (label, action, id = action) => h("button", {
     class: "quiet", id: `${id}-${system.id}`, "aria-label": `${label} ${system.label}`,
     onclick: () => act(`/api/systems/${system.id}/${action}`),
   }, label);
   const states = {
-    missing: ["Not downloaded", button("Download", "download")],
+    missing: isWindows ? ["Needs an ISO file from Microsoft", null] : ["Not downloaded", button("Download", "download")],
     queued: ["Waiting to download", button("Cancel", "cancel")],
     downloading: [`${size(download.done_bytes)} of ${size(download.total_bytes)}`, button("Cancel", "cancel")],
     checking: ["Checking and unpacking", null],
     ready: [inMenu ? `Version ${download.version}` : `Not in the menu, using ${size(system.size_mb * 1e6)}`,
-      inMenu ? button("Update", "download", "update") : button("Delete", "remove")],
-    failed: [download.error, button("Try again", "download", "again")],
+      inMenu && !isWindows ? button("Update", "download", "update") : button("Delete", "remove")],
+    failed: [download.error, isWindows ? null : button("Try again", "download", "again")],
   };
   const [text, action] = states[download.state];
   return h("li", {},
@@ -520,6 +549,11 @@ function systemRow(system, inMenu) {
       h("div", { class: "grow" }, h("strong", {}, system.label),
         h("span", { class: download.state === "failed" ? "bad-text" : "muted" }, text)),
       action),
+    needsIso && windowsGuide(),
+    isWindows && inMenu && !state.windows.samba && h("p", { class: "notice warn" },
+      "Windows also needs Samba on this server, for sharing its files. On a Mac, run: brew install samba. On Debian or Ubuntu, run: sudo apt install samba 7zip. Then restart BootDeck."),
+    isWindows && inMenu && download.state === "ready" && details("drivers", "No disk or network in the Windows setup?",
+      h("p", { class: "muted" }, "Some computers need drivers that Windows does not include, often for Intel storage (called VMD or RST). Get them from the computer maker, unpack them, and put the folder with the .inf files in data/drivers on this server. BootDeck loads them by itself the next time the setup starts.")),
     download.state === "downloading" && h("progress", { max: download.total_bytes || 1, value: download.done_bytes, "aria-label": `${system.label} download` }));
 }
 

@@ -87,9 +87,29 @@ boot netbootxyz || goto failed
 """
 
 
+# wimboot starts the setup image from Microsoft's ISO, and adds the script that connects it to the
+# file share. It takes the Windows boot loader out of boot.wim by itself.
+WINDOWS = """:{label}
+imgfree
+echo Loading {name}
+echo This can take a few minutes over Wi-Fi or a slow connection.
+echo
+set windows ${{base}}/from/${{netX/mac:hexhyp}}
+kernel ${{files}}/windows/wimboot || goto failed
+initrd --name bootdeck.cmd ${{windows}}/windows/bootdeck.cmd bootdeck.cmd || goto failed
+initrd --name winpeshl.ini ${{windows}}/windows/winpeshl.ini winpeshl.ini || goto failed
+initrd --name BCD ${{files}}/windows/media/boot/bcd BCD || goto failed
+initrd --name boot.sdi ${{files}}/windows/media/boot/boot.sdi boot.sdi || goto failed
+initrd --name boot.wim ${{files}}/windows/media/sources/boot.wim boot.wim || goto failed
+goto hand_over
+"""
+
+
 def _start(system: System) -> list[str]:
     if system.kind is Kind.NETBOOT_XYZ:
         return NETBOOT_XYZ.format(label=system.item).splitlines() + [""]
+    if system.kind is Kind.WINDOWS:
+        return WINDOWS.format(label=system.item, name=system.label).splitlines() + [""]
     if system.kind is Kind.MEMTEST:
         return _start_memtest(system.item, "Memtest86+", MEMTEST_ARGS)
     return _start_linux(system.item, system.label, system.kernel, system.initrd, system.args)

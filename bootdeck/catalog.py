@@ -25,6 +25,7 @@ class Kind(enum.Enum):
     LINUX = "linux"
     MEMTEST = "memtest"
     NETBOOT_XYZ = "netboot.xyz"
+    WINDOWS = "windows"
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,12 @@ SYSTEMS: tuple[System, ...] = (
         "The official graphical installer, for a desktop or a server.",
         kernel=f"{FEDORA_MIRROR}/images/pxeboot/vmlinuz", initrd=f"{FEDORA_MIRROR}/images/pxeboot/initrd.img",
         args=f"inst.repo={FEDORA_MIRROR} ip=dhcp", memory_gb=4, needs_internet=True, recommended=True,
+    ),
+    System(
+        "windows", Section.INSTALL, "window", "Windows 11",
+        "Microsoft's own setup. It asks before it changes any disk. The computer must meet "
+        "Microsoft's requirements.",
+        kind=Kind.WINDOWS, size_mb=9100, memory_gb=4,
     ),
     System(
         "arch", Section.INSTALL, "arch", "Arch Linux",

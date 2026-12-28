@@ -70,6 +70,7 @@ ICONS = {
     "shell": '<rect x="3" y="4.500" width="18" height="15" rx="2.200"/><path d="M7.300 9.300l2.900 2.700l-2.900 2.700M12.700 15h4"/>',
     "back": '<path d="M19.500 12h-15M10.500 6l-6 6l6 6"/>',
     "monitor": MONITOR,
+    "window": '<rect x="3.500" y="3.500" width="17" height="17" rx="2"/><path d="M12 3.500v17M3.500 12h17"/>',
     "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 6.800V12l3.400 2.200"/>',
     "bolt": '<path d="M13.200 2.800L5 13.700h6.200l-.9 7.500L18.800 10h-6.400z"/>',
     # Key hints in the status line, drawn by menu_gui.c itself.

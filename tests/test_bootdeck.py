@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from bootdeck import __main__ as command, app, catalog, downloads, menu, network, settings
+from bootdeck import __main__ as command, app, catalog, downloads, fileshare, menu, network, settings
 from bootdeck.computers import Computers
 from bootdeck.server import Server
 
@@ -32,7 +32,7 @@ class MenuTest(unittest.TestCase):
         systems=[s.id for s in catalog.SYSTEMS],
         custom=[{"label": "Lab image", "kernel": "http://10.0.0.5/k", "initrd": "", "args": ""}]))
 
-    def render(self, chosen, ready=tuple(downloads.RELEASES)):
+    def render(self, chosen, ready=downloads.STORED):
         return menu.render_menu(chosen, ready)
 
     def test_every_choice_and_goto_leads_to_a_label(self):
@@ -46,7 +46,7 @@ class MenuTest(unittest.TestCase):
     def test_network_adapter_is_closed_before_the_system_starts(self):
         script = self.render(self.everything)
         self.assertRegex(script, r"(?s):hand_over\n.*?\nifclose\n[^:]*\nboot ")
-        for name in ("start_linux", "start_memtest"):
+        for name in ("start_linux", "start_memtest", "window_windows"):
             block = script.split(f"\n:{name}\n")[1].split("\n:")[0]
             self.assertTrue(block.rstrip().split("\n\n")[0].endswith("goto hand_over"))
 
@@ -91,7 +91,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_rejects_unusable_choices(self):
         self.rejects("systems", systems=[])
-        self.rejects("systems", systems=["windows"])
+        self.rejects("systems", systems=["beos"])
         self.rejects("password", password="a b c d")
         self.rejects("autostart", autostart="gparted")
         self.rejects("ssh_keys", ssh_keys="-----BEGIN OPENSSH PRIVATE KEY-----")
@@ -167,6 +167,41 @@ class ComputersTest(unittest.TestCase):
         self.computers.request_file(MAC, "192.168.1.50", "ubuntu", "initrd")
         self.now += 200
         self.assertIn("Safe graphics", self.one()["hint"])
+
+    def test_follows_windows_to_its_file_share(self):
+        self.computers.request_file(MAC, "192.168.1.50", "windows", "media/sources/boot.wim")
+        self.now += 200
+        self.assertIn("4450", self.one()["hint"])
+        # Windows often gets another address than iPXE had.
+        self.computers.connect_windows("192.168.1.61")
+        self.assertEqual((self.one()["stage"], self.one()["address"]), ("started", "192.168.1.61"))
+
+
+class WindowsTest(unittest.TestCase):
+    link = "https://software.download.prss.microsoft.com/dbazure/Windows11_x64.iso?t=1&P1=2"
+
+    def test_accepts_only_links_from_microsoft(self):
+        self.assertEqual(downloads.check_windows_link(f" {self.link}\n").name, "Windows11_x64.iso")
+        for link in ("", self.link.replace("https", "http"), "https://microsoft.com.evil.example/w.iso",
+                     "https://evilmicrosoft.com/w.iso", "https://www.microsoft.com/software-download/windows11"):
+            with self.assertRaises(downloads.DownloadError, msg=link):
+                downloads.check_windows_link(link)
+
+    def test_setup_script_connects_to_this_server(self):
+        with tempfile.TemporaryDirectory() as folder:
+            share = fileshare.FileShare(Path(folder, "samba"), Path(folder), Path(folder), lambda address: None)
+            share._address = "192.168.1.20"
+            script = share.render("bootdeck.cmd")
+            password = Path(folder, "samba", "password").read_text()
+        self.assertIn(rf"Z: \\192.168.1.20\windows /user:bootdeck {password} /persistent:no /TCPPORT:4450", script)
+        self.assertNotRegex(script, r"[{}]|[^\r]\n")
+        self.assertIsNone(share.render("password"))
+
+    def test_recognises_a_computer_in_the_log_of_samba(self):
+        line = (r"  Auth: [SMB2,(null)] user [WORKGROUP]\[bootdeck] at [Mon, 28 Dec 2026 10:07:28.737396 UTC] with "
+                r"[NTLMv2] status [NT_STATUS_OK] workstation [MININT] remote host [ipv4:10.0.0.7:49700] became [LAB]")
+        self.assertEqual(fileshare.SIGNED_IN.search(line)[1], "10.0.0.7")
+        self.assertIsNone(fileshare.SIGNED_IN.search(line.replace("STATUS_OK", "STATUS_LOGON_FAILURE")))
 
 
 class DownloadTest(unittest.TestCase):

@@ -6,9 +6,11 @@ import enum
 import hashlib
 import json
 import logging
+import platform
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -16,6 +18,7 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .catalog import BY_ID, UBUNTU_LTS, UBUNTU_OLDER
 
@@ -44,11 +47,11 @@ class Cancelled(Exception):
 class RemoteFile:
     url: str
     checksum: str
-    """Hexadecimal SHA-256 or SHA-512."""
+    """Hexadecimal SHA-256 or SHA-512. Empty for a link that comes straight from Microsoft."""
 
     @property
     def name(self) -> str:
-        return self.url.rsplit("/", 1)[1]
+        return urlsplit(self.url).path.rsplit("/", 1)[1]
 
 
 @dataclass(frozen=True)
@@ -194,6 +197,26 @@ RELEASES: dict[str, Callable[[], Release]] = {
 }
 
 
+# Windows, which only Microsoft may give out: people bring their own link or file
+
+WINDOWS = "windows"
+WIMBOOT = RemoteFile(
+    "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot",
+    "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3")
+WINDOWS_SETUP_FILES = ("setup.exe", "boot/bcd", "boot/boot.sdi", "sources/boot.wim")
+
+
+def check_windows_link(link: str) -> RemoteFile:
+    """Accept only Microsoft's own encrypted links, because there is no checksum to compare."""
+    parts = urlsplit(link.strip())
+    if parts.scheme != "https" or not (parts.hostname or "").endswith(".microsoft.com"):
+        raise DownloadError("Paste the link behind Microsoft's \"64-bit Download\" button. It starts with "
+                            "https:// and its address ends in microsoft.com.")
+    if not parts.path.lower().endswith(".iso"):
+        raise DownloadError("That link does not lead to an ISO file. Copy the one behind \"64-bit Download\".")
+    return RemoteFile(link.strip(), "")
+
+
 # Fetching and unpacking
 
 
@@ -229,13 +252,15 @@ def fetch(remote: RemoteFile, target: Path, on_bytes: Callable[[int], None]) -> 
         except urllib.error.HTTPError as error:
             if error.code == 416:  # Nothing is left to download.
                 break
+            if error.code in (401, 403, 410):
+                raise DownloadError(f"The link for {remote.name} has expired. Copy a new one.") from error
             if error.code < 500 or attempt == ATTEMPTS:
                 raise DownloadError(f"The server answered {error.code} for {remote.name}.") from error
         except OSError as error:
             if attempt == ATTEMPTS:
                 raise DownloadError(f"The connection for {remote.name} failed: {error}") from error
         log.info("%s: connection lost, trying again", remote.name)
-    if _hash_file(target, remote.checksum) != remote.checksum:
+    if remote.checksum and _hash_file(target, remote.checksum) != remote.checksum:
         target.unlink()
         raise DownloadError(f"{remote.name} does not match its published checksum, so it was deleted. Try again.")
 
@@ -261,6 +286,28 @@ def _unpack_zip(archive: Path, files: dict[str, str], folder: Path) -> None:
             (folder / name).write_bytes(contents.read(member))
 
 
+def _unpack_windows(iso: Path, folder: Path) -> None:
+    """Copy everything out of a Windows ISO. Its UDF file system is beyond what tar can read."""
+    if platform.system() == "Darwin":
+        with tempfile.TemporaryDirectory() as mount:
+            attached = subprocess.run(
+                ["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, str(iso)], capture_output=True)
+            if attached.returncode != 0:
+                raise DownloadError(f"{iso.name} cannot be opened. Download it again.")
+            try:
+                shutil.copytree(mount, folder, copy_function=shutil.copyfile)
+            finally:
+                subprocess.run(["hdiutil", "detach", "-force", mount], capture_output=True, check=True)
+    else:
+        program = shutil.which("7z") or shutil.which("7zz")
+        if program is None:
+            raise DownloadError("7-Zip is not installed on this server, and Windows ISO files need it.")
+        if subprocess.run([program, "x", "-y", "-bd", f"-o{folder}", str(iso)], capture_output=True).returncode != 0:
+            raise DownloadError(f"{iso.name} cannot be opened. Download it again.")
+    if not all((folder / name).is_file() for name in WINDOWS_SETUP_FILES):
+        raise DownloadError(f"{iso.name} is not a Windows setup disc.")
+
+
 class State(enum.Enum):
     MISSING = "missing"
     QUEUED = "queued"
@@ -280,15 +327,20 @@ class Progress:
     cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
 
 
+STORED = (*RELEASES, WINDOWS)
+
+
 class Library:
     """The systems kept on this server, one folder each, and a queue that fetches more."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, iso_folder: Path) -> None:
         self.folder = folder
+        self._iso_folder = iso_folder
+        self._windows_source: RemoteFile | Path | None = None
         self._incoming = folder / ".incoming"
         self._changed = threading.Condition()
         self._queue: list[str] = []
-        self._progress = {system_id: self._look_up(system_id) for system_id in RELEASES}
+        self._progress = {system_id: self._look_up(system_id) for system_id in STORED}
         for _ in range(PARALLEL_DOWNLOADS):
             threading.Thread(target=self._work, name="downloads", daemon=True).start()
 
@@ -303,7 +355,18 @@ class Library:
 
     def ready(self) -> set[str]:
         """Systems whose files are here, including those being updated."""
-        return {s for s in RELEASES if (self.folder / s / VERSION_FILE).exists()}
+        return {s for s in STORED if (self.folder / s / VERSION_FILE).exists()}
+
+    def iso_files(self) -> list[str]:
+        """ISO files that somebody put on this server for Windows."""
+        return sorted(path.name for path in self._iso_folder.glob("*.[iI][sS][oO]"))
+
+    def request_windows(self, link: str = "", file: str = "") -> None:
+        """Prepare Windows from Microsoft's link, or from a file in the ISO folder."""
+        if file and file not in self.iso_files():
+            raise DownloadError(f"{file} is not in the ISO folder.")
+        self._windows_source = self._iso_folder / file if file else check_windows_link(link)
+        self.request(WINDOWS)
 
     def request(self, system_id: str) -> None:
         """Fetch a system, or its current version if it is here already."""
@@ -344,15 +407,25 @@ class Library:
             except Cancelled:
                 shutil.rmtree(self._incoming / system_id, ignore_errors=True)
                 result = self._look_up(system_id)
-            except (DownloadError, OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+            except (DownloadError, OSError, KeyError, ValueError, subprocess.SubprocessError,
+                    zipfile.BadZipFile) as error:
                 log.warning("%s: %s", system_id, error)
                 message = str(error) if isinstance(error, DownloadError) else f"The download failed: {error}"
                 result = Progress(State.FAILED, version=progress.version, error=message)
             with self._changed:
                 self._progress[system_id] = result
 
+    def _find_release(self, system_id: str) -> Release:
+        if system_id != WINDOWS:
+            return RELEASES[system_id]()
+        source = self._windows_source
+        if source is None:
+            raise DownloadError("Windows needs a link from Microsoft or an ISO file.")
+        name = re.sub(r"\.iso$", "", source.name, flags=re.I)
+        return Release(name, {}, source if isinstance(source, RemoteFile) else None)
+
     def _install(self, system_id: str, progress: Progress) -> None:
-        release = RELEASES[system_id]()
+        release = self._find_release(system_id)
         if release.version == progress.version and system_id in self.ready():
             return
         # Named after the version, so that parts of an older version are never continued.
@@ -372,7 +445,17 @@ class Library:
             fetch(remote, target, on_bytes)
 
         log.info("%s: downloading version %s", system_id, release.version)
-        if release.archive:
+        if system_id == WINDOWS:
+            iso = self._windows_source
+            if release.archive:
+                iso = incoming / release.archive.name
+                fetch_counted(release.archive, iso)
+            assert isinstance(iso, Path)
+            progress.state = State.CHECKING
+            shutil.rmtree(contents / "media", ignore_errors=True)
+            _unpack_windows(iso, contents / "media")
+            fetch(WIMBOOT, contents / "wimboot", lambda _: None)
+        elif release.archive:
             archive = incoming / release.archive.name
             fetch_counted(release.archive, archive)
             progress.state = State.CHECKING

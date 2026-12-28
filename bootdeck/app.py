@@ -15,7 +15,8 @@ from typing import Any
 from . import menu, settings as settings_module
 from .catalog import BY_ID, SYSTEMS
 from .computers import Computers
-from .downloads import Library
+from .downloads import WINDOWS, DownloadError, Library
+from .fileshare import FileShare, find_samba
 from .netboot import Dnsmasq
 from .network import Interface, find_interface, find_reply_interface, list_interfaces
 from .settings import Settings
@@ -42,12 +43,15 @@ class BootDeck:
         self.port = port
         self.systems_folder = folder / "systems"
         self._tftp_folder = folder / "tftp"
+        iso_folder, drivers_folder = folder / "iso", folder / "drivers"
         self._settings_file = folder / "settings.json"
-        for path in (self.systems_folder, self._tftp_folder):
+        for path in (self.systems_folder, self._tftp_folder, iso_folder, drivers_folder):
             path.mkdir(parents=True, exist_ok=True)
         self.key = self._load_key()
         self.computers = Computers()
-        self.library = Library(self.systems_folder)
+        self.library = Library(self.systems_folder, iso_folder)
+        self.file_share = FileShare(
+            folder / "samba", self.systems_folder / WINDOWS / "media", drivers_folder, self.computers.connect_windows)
         self.settings = settings_module.load(self._settings_file)
         self._dnsmasq = Dnsmasq(folder, self._tftp_folder, self.computers.read_dnsmasq_line)
         self._lock = threading.RLock()
@@ -81,6 +85,7 @@ class BootDeck:
                 break
         with self._lock:
             self._dnsmasq.stop()
+            self.file_share.stop()
 
     def _set(self, service: Service, problem: str = "") -> None:
         if (service, problem) != (self._service, self._problem):
@@ -89,6 +94,7 @@ class BootDeck:
 
     def _halt(self, service: Service, problem: str = "") -> None:
         self._dnsmasq.stop()
+        self.file_share.stop()
         self._serving = None
         self._set(service, problem)
 
@@ -116,6 +122,10 @@ class BootDeck:
                 return self._serve(interface)
             if failure := self._dnsmasq.check_failure():
                 return self._set(Service.PROBLEM, failure)
+            if WINDOWS in self._offered():
+                self.file_share.serve(interface)
+            else:
+                self.file_share.stop()
             self._set(
                 Service.STARTING if self._dnsmasq.is_waiting else Service.RUNNING,
                 "Type your password in the terminal window where BootDeck runs."
@@ -131,6 +141,11 @@ class BootDeck:
         except FileNotFoundError as error:
             return self._halt(Service.PROBLEM, str(error))
         self._set(Service.STARTING)
+
+    def _offered(self) -> set[str]:
+        """Stored systems that the menu can offer. Windows also needs its file share."""
+        chosen = self.library.ready() & set(self.settings.systems if self.settings else ())
+        return chosen if find_samba() else chosen - {WINDOWS}
 
     def _base_url(self, interface: Interface) -> str:
         return f"http://{interface.address}:{self.port}/boot"
@@ -155,8 +170,14 @@ class BootDeck:
         """Download what the menu should offer, small systems first, so that it fills up soon."""
         chosen = self.settings.systems if self.settings else ()
         for system_id in sorted(chosen, key=lambda system_id: BY_ID[system_id].size_mb):
-            if BY_ID[system_id].is_downloaded and system_id not in self.library.ready():
+            if BY_ID[system_id].is_downloaded and system_id not in {*self.library.ready(), WINDOWS}:
                 self.library.request(system_id)
+
+    def add_windows(self, link: str, file: str) -> None:
+        try:
+            self.library.request_windows(link, file)
+        except DownloadError as error:
+            raise settings_module.SettingsError("windows", str(error)) from error
 
     def accept_network(self) -> None:
         """Serve the network this computer is on now."""
@@ -198,6 +219,10 @@ class BootDeck:
                 {**asdict(i), "container": IN_CONTAINER and i.looks_like_container_network()} for i in interfaces
             ],
             "systems": systems,
+            "windows": {
+                "iso_files": self.library.iso_files(),
+                "samba": find_samba() is not None,
+            },
             "computers": self.computers.list(),
             "free_bytes": disk.free,
             "log": list(self._dnsmasq.lines)[-60:],
@@ -206,7 +231,7 @@ class BootDeck:
     # What booting computers read
 
     def menu(self) -> str | None:
-        return menu.render_menu(self.settings, self.library.ready()) if self.settings else None
+        return menu.render_menu(self.settings, self._offered()) if self.settings else None
 
     def seed(self, name: str) -> str | None:
         return menu.render_seed(name, self.settings) if self.settings else None

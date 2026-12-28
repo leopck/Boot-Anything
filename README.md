@@ -1,6 +1,6 @@
 # BootDeck
 
-**Start any PC on your network without a USB stick.** Pick a system on the PC's screen: a live Linux, an installer or a repair tool. You choose what is on offer in a short web setup, and your router stays as it is.
+**Start any PC on your network without a USB stick.** Pick a system on the PC's screen: Windows 11 setup, a live Linux, a Linux installer or a repair tool. You choose what is on offer in a short web setup, and your router stays as it is.
 
 ![BootDeck's boot menu on a PC, with sections for running, installing and repairing](docs/images/menu.png)
 
@@ -8,7 +8,8 @@
 - **Works next to your router.** The router keeps giving out addresses, and nothing on it has to change.
 - **A menu people can read.** Clear sections, a description of each system, and the PC's own details, for UEFI and older BIOS computers.
 - **Shows where a PC is stuck.** The dashboard follows each computer as it starts, and says what to try when one stops.
-- **Checked downloads.** Every system stored on your server comes from its own project and must match the published checksum.
+- **Installs Windows 11 too.** Bring Microsoft's ISO, and BootDeck starts the setup from it, with extra drivers if a computer needs them.
+- **Checked downloads.** Every Linux system and tool stored on your server comes from its own project and must match the published checksum. Windows comes straight from Microsoft.
 - **Stays on your network.** If the server moves to another network, BootDeck stops and asks first.
 
 ## Quick start
@@ -36,6 +37,11 @@ Open the setup link from the log.
 brew install dnsmasq
 # Debian or Ubuntu
 sudo apt install python3 dnsmasq-base libarchive-tools
+
+# Only for Windows 11. macOS:
+brew install samba
+# Debian or Ubuntu
+sudo apt install samba 7zip
 
 git clone https://github.com/leopck/bootdeck.git
 cd bootdeck
@@ -71,6 +77,7 @@ The dashboard shows the computer as soon as it asks to start:
 | **Run** | Ubuntu 26.04, Debian desktop, Alpine Linux | Your server |
 | **Repair** | Memtest86+, SystemRescue, GParted, Clonezilla, Ubuntu 24.04 | Your server |
 | **Install** | Ubuntu Server, Debian, Fedora, Arch Linux, openSUSE, and many more through [netboot.xyz](https://netboot.xyz) | The internet; Arch starts from your server |
+| **Install** | [Windows 11](docs/windows.md), from Microsoft's ISO | Your server |
 | **Your own** | Any Linux with a kernel and an initrd on a web server | Wherever you keep it |
 
 Systems under **Run** and **Repair** work in memory and install nothing. Repair tools can still change disks when you tell them to, and installers can erase them.
@@ -84,12 +91,13 @@ Systems under **Run** and **Repair** work in memory and install nothing. Repair 
 | `Blocked by the current security policy` | Turn off Secure Boot |
 | A system loads, then the screen stays black or frozen | In the boot menu, open **Repair**, then **If a system freezes** |
 
-More in [Troubleshooting](docs/troubleshooting.md).
+More in [Troubleshooting](docs/troubleshooting.md) and [Install Windows 11](docs/windows.md).
 
 ## Security
 
 - **The setup link gives full control.** Keep it private. Everything on the website needs it.
 - **The files for booting computers are open to your whole network,** because a computer that is starting cannot sign in. They include the Ubuntu password you chose, so use one you use nowhere else.
+- **Windows files are shared read-only** on TCP port 4450, only while Windows is in the menu.
 - **Anyone on the network can start a PC with it.** Use BootDeck on a network you trust, and ask before you use it at work.
 
 ## Good to know

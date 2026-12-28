@@ -28,6 +28,7 @@ The router and BootDeck both answer the first broadcast. The router gives the ad
 | [`bootdeck/downloads.py`](../bootdeck/downloads.py) | Finds the current version of each system, downloads it and checks it |
 | [`bootdeck/menu.py`](../bootdeck/menu.py) | Fills in [`menu.ipxe.in`](../bootdeck/menu.ipxe.in), and writes Ubuntu's cloud-init settings |
 | [`bootdeck/netboot.py`](../bootdeck/netboot.py) | Runs dnsmasq for DHCP and TFTP |
+| [`bootdeck/fileshare.py`](../bootdeck/fileshare.py) | Runs Samba, and writes the script that connects the [Windows setup](windows.md) to it |
 | [`bootdeck/network.py`](../bootdeck/network.py) | Finds network interfaces on Linux and macOS |
 | [`bootdeck/computers.py`](../bootdeck/computers.py) | Follows each computer and writes the hints |
 | [`bootdeck/server.py`](../bootdeck/server.py) | Serves the website, its API and the boot files |

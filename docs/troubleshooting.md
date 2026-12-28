@@ -18,14 +18,14 @@ Start with the dashboard. It shows the last step each computer reached, and a hi
 1. Check the cable. The network port should have a light on both ends.
 2. Choose the **IPv4** network entry. BootDeck does not answer IPv6.
 3. Check that the computer and the server use the same router. Guest networks and some mesh systems keep devices apart.
-4. Allow BootDeck through the server's firewall: UDP ports 67, 69 and 4011, and TCP port 8080. With `ufw`:
+4. Allow BootDeck through the server's firewall: UDP ports 67, 69 and 4011, and TCP ports 8080 and, for Windows, 4450. With `ufw`:
 
    ```bash
    sudo ufw allow 67,69,4011/udp
-   sudo ufw allow 8080/tcp
+   sudo ufw allow 8080,4450/tcp
    ```
 
-   On a Mac, allow incoming connections for `dnsmasq` and `python3` when macOS asks. If your company manages the Mac, its firewall may not allow this.
+   On a Mac, allow incoming connections for `dnsmasq`, `python3` and `samba-dot-org-smbd` when macOS asks. If your company manages the Mac, its firewall may not allow this.
 
 ## The computer appears, but the menu does not open
 
