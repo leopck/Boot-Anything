@@ -10,7 +10,7 @@ All three need a UEFI PC with Secure Boot turned off, and a network cable. PCs c
 
 ## Make a USB stick
 
-1. On the BootDeck website, choose **Make a USB stick**. You get a 64 MB file called `bootdeck-this-network.img`.
+1. On the dashboard, under **No network boot?**, press **Download the stick**. You get a 64 MB file called `bootdeck-this-network.img`.
 2. Write it to a stick with [balenaEtcher](https://etcher.balena.io), Raspberry Pi Imager, or on Linux `sudo dd if=bootdeck-this-network.img of=/dev/sdX bs=4M conv=fsync`. This erases the stick.
 3. Plug the stick into the PC, turn it on, open its boot menu (often F12) and choose the USB stick. If the PC shows two entries for the stick, choose the one that says UEFI.
 

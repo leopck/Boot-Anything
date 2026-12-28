@@ -1,5 +1,7 @@
 # Windows desktops without disks
 
+![Two PCs start the same Windows 11 from the server at the same time](images/windows.gif)
+
 Many PCs can start the same Windows 11 from your server, as in a cyber cafe or a computer lab. Windows runs on each PC with its own processor and graphics card; only the disk is on the server.
 
 - **Every start is fresh.** What somebody changes on a PC is gone at its next start.

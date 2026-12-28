@@ -12,9 +12,11 @@ set the price, keep the guests happy. Each shows its keys on the screen.
 
 | Sundown Rally | LAN Lounge |
 |---|---|
-| ![A race through a desert at sundown](images/racing.png) | ![A cyber cafe full of customers](images/tycoon.png) |
+| ![A race through a desert at sundown](images/racing.gif) | ![A cyber cafe growing from a back room to a grand hall](images/tycoon.gif) |
 
 ## Doom
+
+<img src="images/doom.gif" width="480" alt="Doom with the levels of Freedoom">
 
 BootDeck plays [Freedoom: Phase 1](https://freedoom.github.io), a free game made for the Doom
 engine. If you own Doom, put your `doom.wad` or `doom1.wad` into the folder
@@ -35,6 +37,8 @@ engine. If you own Doom, put your `doom.wad` or `doom1.wad` into the folder
 - Games cannot be saved, because the computer has nowhere to keep them. There is no sound.
 
 ## Game Boy
+
+<img src="images/gameboy.gif" width="480" alt="Tobu Tobu Girl on the Game Boy">
 
 The list shows every game on the server; choose one with the arrows and Enter.
 

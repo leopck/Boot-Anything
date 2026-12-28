@@ -1,5 +1,9 @@
 # How it works
 
+What happens when a PC starts from the network, which part of the code does what, and how to change it.
+
+![A PC starts Ubuntu, while the dashboard shows each step](images/start.gif)
+
 ```mermaid
 sequenceDiagram
     participant PC

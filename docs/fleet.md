@@ -8,6 +8,8 @@ Three tools for a room full of PCs:
 
 ## Hardware check
 
+<img src="images/hardware.png" width="620" alt="The dashboard warns that a memory module is missing, shown with example data">
+
 When a UEFI PC opens the menu, BootDeck's iPXE reads what the firmware knows and sends it to the server. The dashboard then shows:
 
 | Part | What you see |
