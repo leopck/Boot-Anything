@@ -1,0 +1,46 @@
+# Alpine Linux packages that linux/build.py takes files from. `build.py --update` records their
+# current versions and checksums in packages.lock; a build only uses what the lock names.
+#
+# Licences are those of the packages; see LICENCES in the built initramfs and docs/wifi.md.
+
+# The kernel, and the stub that turns kernel, initramfs and command line into one .efi file
+linux-lts
+systemd-efistub
+
+# Programs
+busybox-static
+wpa_supplicant
+kexec-tools
+jq
+
+# Their libraries
+musl
+libnl3
+libssl3
+libcrypto3
+dbus-libs
+pcsc-lite-libs
+xz-libs
+zlib
+zstd-libs
+oniguruma
+
+# Firmware of Wi-Fi cards, by maker, and of Realtek network adapters
+linux-firmware-intel
+linux-firmware-rtlwifi
+linux-firmware-rtw88
+linux-firmware-rtw89
+linux-firmware-mediatek
+linux-firmware-ath9k_htc
+linux-firmware-ath10k
+linux-firmware-ath11k
+linux-firmware-ath12k
+linux-firmware-brcm
+linux-firmware-rtl_nic
+
+# Only for building bdmenu
+musl-dev
+linux-headers
+
+# Only for the test build with a simulated access point
+hostapd

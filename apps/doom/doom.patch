@@ -1,0 +1,168 @@
+diff -r a/doomgeneric/d_englsh.h b/doomgeneric/d_englsh.h
+--- a/doomgeneric/d_englsh.h	2026-10-11 21:12:25.000000000 +0800
++++ b/doomgeneric/d_englsh.h	2026-12-29 03:18:12.488493839 +0800
+@@ -60,7 +60,11 @@
+ #define NETEND	"you can't end a netgame!\n\n"PRESSKEY
+ #define ENDGAME	"are you sure you want to end the game?\n\n"PRESSYN
+ 
++#ifdef BOOTDECK
++#define DOSY		"(press y to return to the boot menu.)"
++#else
+ #define DOSY		"(press y to quit to dos.)"
++#endif
+ 
+ #define DETAILHI	"High detail"
+ #define DETAILLO	"Low detail"
+diff -r a/doomgeneric/i_input.c b/doomgeneric/i_input.c
+--- a/doomgeneric/i_input.c	2026-10-11 21:12:25.000000000 +0800
++++ b/doomgeneric/i_input.c	2026-12-29 03:13:25.220072997 +0800
+@@ -18,7 +18,9 @@
+ #include <ctype.h>
+ #include <math.h>
+ #include <string.h>
++#ifndef BOOTDECK
+ #include <fcntl.h>
++#endif
+ #include <stdio.h>
+ 
+ #include "config.h"
+diff -r a/doomgeneric/i_system.c b/doomgeneric/i_system.c
+--- a/doomgeneric/i_system.c	2026-10-11 21:12:25.000000000 +0800
++++ b/doomgeneric/i_system.c	2026-12-29 03:13:25.219506249 +0800
+@@ -26,6 +26,8 @@
+ #ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#elif defined(BOOTDECK)
++#include "platform.h"
+ #else
+ #include <unistd.h>
+ #endif
+@@ -261,10 +263,12 @@
+     SDL_Quit();
+ 
+     exit(0);
++#elif defined(BOOTDECK)
++    exit(0);
+ #endif
+ }
+ 
+-#if !defined(_WIN32) && !defined(__MACOSX__) && !defined(__DJGPP__)
++#if !defined(_WIN32) && !defined(__MACOSX__) && !defined(__DJGPP__) && !defined(BOOTDECK)
+ #define ZENITY_BINARY "/usr/bin/zenity"
+ 
+ // returns non-zero if zenity is available
+@@ -453,6 +457,12 @@
+         printf("%s\n", msgbuf);
+         exit(-1);
+     }
++#elif defined(BOOTDECK)
++    {
++        char message[600];
++        M_snprintf(message, sizeof(message), "Doom stopped:\n\n%s", msgbuf);
++        platform_fail(message);
++    }
+ 
+ #else
+     {
+diff -r a/doomgeneric/i_video.c b/doomgeneric/i_video.c
+--- a/doomgeneric/i_video.c	2026-10-11 21:12:25.000000000 +0800
++++ b/doomgeneric/i_video.c	2026-12-29 03:13:25.223586020 +0800
+@@ -42,11 +42,15 @@
+ #include <stdbool.h>
+ #include <stdlib.h>
+ 
++#ifndef BOOTDECK
+ #include <fcntl.h>
++#endif
+ 
+ #include <stdarg.h>
+ 
++#ifndef BOOTDECK
+ #include <sys/types.h>
++#endif
+ 
+ //#define CMAP256
+ 
+diff -r a/doomgeneric/m_menu.c b/doomgeneric/m_menu.c
+--- a/doomgeneric/m_menu.c	2026-10-11 21:12:25.000000000 +0800
++++ b/doomgeneric/m_menu.c	2026-12-29 03:13:25.238215819 +0800
+@@ -177,6 +177,13 @@
+ void M_Episode(int choice);
+ void M_ChooseSkill(int choice);
+ void M_LoadGame(int choice);
++
++#ifdef BOOTDECK
++// BootDeck starts Doom from the network, where it has nowhere to keep files.
++#define BOOTDECK_NO_SAVES \
++    "you can't save or load games\n" \
++    "when doom starts from the boot menu.\n\n" PRESSKEY
++#endif
+ void M_SaveGame(int choice);
+ void M_Options(int choice);
+ void M_EndGame(int choice);
+@@ -584,6 +591,10 @@
+ //
+ void M_LoadGame (int choice)
+ {
++#ifdef BOOTDECK
++    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++    return;
++#endif
+     if (netgame)
+     {
+ 	M_StartMessage(DEH_String(LOADNET),NULL,false);
+@@ -649,6 +660,10 @@
+ //
+ void M_SaveGame (int choice)
+ {
++#ifdef BOOTDECK
++    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++    return;
++#endif
+     if (!usergame)
+     {
+ 	M_StartMessage(DEH_String(SAVEDEAD),NULL,false);
+@@ -680,6 +695,10 @@
+ 
+ void M_QuickSave(void)
+ {
++#ifdef BOOTDECK
++    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++    return;
++#endif
+     if (!usergame)
+     {
+ 	S_StartSound(NULL,sfx_oof);
+@@ -718,6 +737,10 @@
+ 
+ void M_QuickLoad(void)
+ {
++#ifdef BOOTDECK
++    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++    return;
++#endif
+     if (netgame)
+     {
+ 	M_StartMessage(DEH_String(QLOADNET),NULL,false);
+diff -r a/doomgeneric/m_misc.c b/doomgeneric/m_misc.c
+--- a/doomgeneric/m_misc.c	2026-10-11 21:12:25.000000000 +0800
++++ b/doomgeneric/m_misc.c	2026-12-29 03:13:25.227629003 +0800
+@@ -31,7 +31,7 @@
+ #ifdef _MSC_VER
+ #include <direct.h>
+ #endif
+-#else
++#elif !defined(BOOTDECK)
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ #endif
+@@ -56,6 +56,8 @@
+ {
+ #ifdef _WIN32
+     mkdir(path);
++#elif defined(BOOTDECK)
++    // There is nowhere to keep files.
+ #else
+     mkdir(path, 0755);
+ #endif

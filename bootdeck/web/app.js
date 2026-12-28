@@ -1,11 +1,15 @@
 // The setup wizard and the dashboard. Everything on screen comes from /api/state.
 
+import { computerExtras, installsSection, internetSection, secureBootSection, stickHelp, wifiHelp } from "./fleet.js";
+import { ago, details, h, icon, openDetails, plural, size } from "./ui.js";
+
 const REFRESH_MS = 2000;
 const STEPS = ["Network", "Systems", "Preferences", "Review"];
 const SECTIONS = {
   Run: "Start without installing anything",
   Repair: "Find and fix problems",
   Install: "Put a new system on a computer",
+  Games: "Start right from the menu, without any system",
 };
 const BOOT_KEYS = [
   ["Acer", "F12"], ["ASUS", "Esc or F8"], ["Dell", "F12"], ["Framework", "F12"],
@@ -21,44 +25,10 @@ let state = null;
 let draft = null; // The settings being edited, or null while the dashboard is shown.
 let step = 0;
 let shown = ""; // What the dashboard shows, to redraw it only after a change.
-let windowsLink = ""; // Kept here, because the dashboard is redrawn while somebody types.
-const open = new Set(); // Names of the <details> that are open.
-
-// Building the page
-
-function h(tag, properties = {}, ...children) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(properties)) {
-    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
-    else if (name === "class") element.className = value;
-    else if (name in element && name !== "list") element[name] = value;
-    else if (value !== null && value !== false) element.setAttribute(name, value);
-  }
-  element.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
-  return element;
-}
-
-function icon(name) {
-  const element = h("span", { class: `icon icon-${name}`, "aria-hidden": "true" });
-  element.style.setProperty("--shape", `url("icons/${name}.svg")`);
-  return element;
-}
-
-function details(name, summary, ...children) {
-  return h("details", {
-    open: open.has(name),
-    ontoggle: (event) => (event.target.open ? open.add(name) : open.delete(name)),
-  }, h("summary", {}, summary), ...children);
-}
-
-function size(bytes) {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
-}
-
-function plural(count, one, many = `${one}s`) {
-  return `${count} ${count === 1 ? one : many}`;
-}
+// Forms on the dashboard are kept here, because it is redrawn while somebody types.
+let windowsLink = "";
+let newImage = null;
+let changing = null; // The image to change and the computer to do it, before the button is pressed.
 
 // Talking to the server
 
@@ -76,8 +46,10 @@ async function act(path, values = {}) {
   try {
     state = await call(path, values);
     showDashboard();
+    return true;
   } catch (error) {
     alert(error.message);
+    return false;
   }
 }
 
@@ -108,7 +80,7 @@ function startWizard(atStep = 0) {
     : {
       interface: state.interfaces[0]?.name ?? "",
       systems: state.systems.filter((system) => system.recommended).map((system) => system.id),
-      password: newPassword(), show_password: true, ssh_keys: "", autostart: null, autostart_s: 15, custom: [],
+      password: newPassword(), show_password: true, ssh_keys: "", autostart: null, autostart_s: 15, custom: [], secure_boot: false,
     };
   showStep(atStep);
 }
@@ -251,7 +223,7 @@ function systemsStep() {
             onchange: (event) => {
               draft.systems = event.target.checked
                 ? [...draft.systems, system.id] : draft.systems.filter((id) => id !== system.id);
-              if (!draft.systems.includes(draft.autostart) && draft.autostart !== "disk") draft.autostart = null;
+              if (draft.autostart === system.id) draft.autostart = null;
               update();
             },
           }),
@@ -269,7 +241,8 @@ function systemsStep() {
 }
 
 function facts(system) {
-  const parts = [system.download ? `${size(system.size_mb * 1e6)} on this server` : "Loads from the internet"];
+  const parts = [system.is_bundled ? "Comes with BootDeck"
+    : system.download ? `${size(system.size_mb * 1e6)} on this server` : "Loads from the internet"];
   if (system.download && system.needs_internet) parts.push("also needs internet");
   if (system.memory_gb) parts.push(`needs ${system.memory_gb} GB of memory`);
   if (system.id === "windows") parts.push("asks for Microsoft's ISO after this setup");
@@ -292,7 +265,7 @@ function customSystems(onChange) {
     )));
   };
   draw();
-  if (draft.custom.length) open.add("custom");
+  if (draft.custom.length) openDetails("custom");
   return details("custom", "Add a system of your own",
     h("p", { class: "muted" }, "Any Linux that starts from a kernel and an initrd on a web server."),
     list,
@@ -336,12 +309,23 @@ function preferencesStep() {
       h("p", { class: "hint" }, "Add one to control the computer from your own. SSH accepts only keys, never the password."),
     ),
     h("fieldset", {},
+      h("legend", {}, "Secure Boot"),
+      h("label", { class: "check" }, h("input", {
+        type: "checkbox", id: "secure-boot", checked: draft.secure_boot,
+        onchange: (event) => { draft.secure_boot = event.target.checked; },
+      }), "Start computers that have Secure Boot turned on"),
+      h("p", { class: "hint" }, "Uses the iPXE that its makers have signed. With Secure Boot on, a computer shows a plain text menu; with it off, the usual one. This is new: turn it off again if a computer stops starting."),
+    ),
+    h("fieldset", {},
       h("legend", {}, "When the menu opens"),
       h("label", { class: "field" }, "If nobody presses a key", h("select", {
         onchange: (event) => { draft.autostart = event.target.value || null; seconds.hidden = !draft.autostart; },
       },
       h("option", { value: "", selected: !draft.autostart }, "Wait for a choice"),
       h("option", { value: "disk", selected: draft.autostart === "disk" }, "Start from the computer's own disk"),
+      state.images.filter((image) => image.kind === "windows").map((image) => h("option", {
+        value: `image:${image.id}`, selected: draft.autostart === `image:${image.id}`,
+      }, `Start ${image.name}`)),
       choosable.map((system) => h("option", { value: system.id, selected: draft.autostart === system.id }, `Start ${system.label}`)))),
       seconds,
       h("p", { class: "hint" }, "Starting from disk suits computers that always try the network first. Installers never start by themselves."),
@@ -356,7 +340,8 @@ function reviewStep() {
   const chosen = state.systems.filter((system) => draft.systems.includes(system.id));
   const needed = chosen.filter((system) => system.download && system.download.state !== "ready");
   const autostart = draft.autostart === "disk"
-    ? "Starts from disk" : `Starts ${state.systems.find((system) => system.id === draft.autostart)?.label}`;
+    ? "Starts from disk" : `Starts ${state.systems.find((system) => system.id === draft.autostart)?.label
+      ?? state.images.find((image) => `image:${image.id}` === draft.autostart)?.name ?? "a system"}`;
   const row = (name, value, target) => [
     h("dt", {}, name), h("dd", {}, value, " ",
       h("button", { type: "button", class: "link", onclick: () => showStep(target), "aria-label": `Change ${name.toLowerCase()}` }, "Change")),
@@ -375,12 +360,16 @@ function reviewStep() {
 
 /** A picture of the boot menu, with the sections working as they do on the computer. */
 function preview(chosen) {
-  const pages = ["Run", "Install", "Repair"].filter((name) => chosen.some((system) => system.section === name));
+  const desktops = state.images.filter((image) => image.kind === "windows" && image.versions.length);
+  const pages = ["Run", "Install", "Repair", "Games"].filter((name) => chosen.some((system) => system.section === name));
+  if (desktops.length) pages.unshift("Desktops");
   if (draft.custom.length) pages.push("Custom");
   const frame = h("div", { class: "preview", "aria-label": "Preview of the boot menu" });
   const draw = (current) => {
     const items = current === "Custom"
       ? draft.custom.map((item) => ({ icon: "monitor", label: item.label, description: "Added on this BootDeck server." }))
+      : current === "Desktops"
+        ? desktops.map((image) => ({ icon: "desktop", label: image.name, description: "Windows from this network. It starts fresh every time." }))
       : chosen.filter((system) => system.section === current);
     const first = items[0];
     frame.replaceChildren(
@@ -422,11 +411,19 @@ function showDashboard() {
   page.replaceChildren(
     statusBanner(),
     h("div", { class: "columns" },
-      h("div", {}, computersSection(), systemsSection()),
-      h("aside", {}, instructions())),
+      h("div", {}, computersSection(), desktopsSection(), systemsSection()),
+      h("aside", {}, instructions(), stickHelp(), wifiHelp(dashboard()))),
+    installsSection(dashboard()),
+    ...(state.settings.secure_boot ? [secureBootSection(dashboard())] : []),
+    internetSection(dashboard()),
     details("log", "Network log", h("pre", { class: "log" }, state.log.join("\n") || "Nothing yet.")),
   );
   if (focused) document.getElementById(focused)?.focus();
+}
+
+/** What the parts in fleet.js work with. */
+function dashboard() {
+  return { state, act, redraw };
 }
 
 function statusBanner() {
@@ -454,14 +451,6 @@ const STAGE_TEXT = {
   ready: (computer) => `${computer.system || "Ubuntu"} is ready`,
 };
 
-function ago(seconds) {
-  const passed = Math.max(0, Date.now() / 1000 - seconds);
-  if (passed < 60) return "just now";
-  if (passed < 3600) return `${Math.floor(passed / 60)} min ago`;
-  if (passed < 86400) return `${Math.floor(passed / 3600)} h ago`;
-  return new Date(seconds * 1000).toLocaleDateString();
-}
-
 function computersSection() {
   return h("section", {}, h("h2", {}, "Computers"),
     state.computers.length
@@ -482,14 +471,158 @@ function computersSection() {
           computer.hint && h("p", { class: "notice bad" }, computer.hint),
           computer.stage === "ready" && computer.address && state.settings.ssh_keys.length > 0
             && h("pre", {}, `ssh ubuntu@${computer.address}`),
+          computerExtras(dashboard(), computer),
         );
       }))
       : h("p", { class: "empty" }, "No computer has asked to start yet. It shows up here by itself, with hints if it gets stuck."));
 }
 
+// Desktops: Windows and games on disks of this server
+
+function computerName(mac) {
+  const computer = state.computers.find((item) => item.mac === mac);
+  return `${computer?.maker ?? ""} ${computer?.model ?? ""}`.trim() || mac;
+}
+
+function chooseComputer(id, value, onchange) {
+  return h("label", { class: "field" }, "Computer that does it", h("select", { id, onchange: (event) => onchange(event.target.value) },
+    state.computers.map((computer) => h("option", { value: computer.mac, selected: computer.mac === value },
+      `${computerName(computer.mac)} (${computer.address || computer.mac})`))));
+}
+
+function desktopsSection() {
+  const ready = state.systems.find((system) => system.id === "windows").download.version;
+  const problem = state.images.length > 0 && state.disk_problem;
+  return h("section", {}, h("h2", {}, "Desktops"),
+    problem && h("p", { class: "notice bad" }, problem),
+    state.images.length
+      ? h("ul", { class: "rows" }, state.images.map(imageRow))
+      : h("p", { class: "empty" }, "Windows that starts from this server, on computers without a disk of their own. "
+        + "Every start is fresh, and all computers share the same games."),
+    ready
+      ? imageForm()
+      : h("p", { class: "hint" }, "To make one, first add Windows 11 to the systems under Settings."));
+}
+
+function imageStatus(image) {
+  const editor = image.editor && computerName(image.editor);
+  if (image.report?.startsWith("failed:")) return ["bad-text", `${image.report.slice(7).trim()}. Restart ${editor} to try again.`];
+  if (image.task && image.editor_is_on) return ["muted", `${editor} prepares it: ${(image.report || "starting").toLowerCase()}…`];
+  if (image.task) return ["", `Now restart ${editor} and start it from the network. It does the rest by itself.`];
+  if (image.editor_is_on) return ["", `${editor} changes it now. Shut that computer down when you are done, then save.`];
+  if (image.editor) return ["", `${editor} may change it. Start that computer from the network, or save what it changed.`];
+  const version = image.versions.at(-1);
+  const users = image.computers.length ? `, used by ${plural(image.computers.length, "computer")}` : "";
+  return ["muted", `Version ${version.number}, saved ${ago(version.saved_at)}, ${size(image.used_bytes)}${users}`];
+}
+
+function imageRow(image) {
+  const [tone, text] = imageStatus(image);
+  const button = (label, action, question, kind = "quiet") => h("button", {
+    class: kind, id: `${action}-${image.id}`, "aria-label": `${label}: ${image.name}`,
+    onclick: () => (!question || confirm(question)) && act(`/api/images/${image.id}/${action}`),
+  }, label);
+  const mayDiscard = image.editor && !image.editor_is_on;
+  return h("li", {},
+    h("div", { class: "row" }, icon(image.kind === "games" ? "gamepad" : "desktop"),
+      h("div", { class: "grow" }, h("strong", {}, image.name), h("span", { class: tone }, text))),
+    changing?.id === image.id ? changeForm(image) : h("div", { class: "row-actions" },
+      image.editor && !image.task && !image.editor_is_on && button("Save changes", "save", null, "primary"),
+      mayDiscard && image.versions.length > 0 && button("Throw changes away", "discard", `Throw away what changed in ${image.name}?`),
+      !image.editor && h("button", {
+        class: "quiet", id: `edit-${image.id}`,
+        onclick: () => { changing = { id: image.id, editor: state.computers[0]?.mac, adapt: false }; redraw(); },
+      }, "Change"),
+      !image.editor && image.kind === "windows" && h("button", {
+        class: "quiet", id: `adapt-${image.id}`,
+        onclick: () => { changing = { id: image.id, editor: state.computers[0]?.mac, adapt: true }; redraw(); },
+      }, "Add another kind of computer"),
+      !image.editor && image.versions.length > 1 && button(`Back to version ${image.versions.at(-2).number}`, "back",
+        `Remove version ${image.versions.at(-1).number} of ${image.name}?`),
+      image.computers.length === 0 && button("Delete", "remove", `Delete ${image.name} with everything on it?`)));
+}
+
+function changeForm(image) {
+  return h("form", {
+    class: "panel",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const { id, ...values } = changing;
+      changing = null;
+      await act(`/api/images/${id}/change`, values);
+    },
+  },
+  h("p", {}, changing.adapt
+    ? "Windows starts from the network only with an adapter it knows. Choose a computer of the new kind. It adds its own adapter and restarts into Windows."
+    : `What this computer changes in ${image.name} is kept until you save it or throw it away. All others keep the current version.`),
+  state.computers.length
+    ? chooseComputer("change-computer", changing.editor, (value) => { changing.editor = value; })
+    : h("p", { class: "notice warn" }, "Start the computer from the network once, so that it shows up here."),
+  h("div", { class: "actions" },
+    h("button", { type: "button", id: "change-cancel", onclick: () => { changing = null; redraw(); } }, "Cancel"),
+    h("button", { class: "primary", type: "submit", id: "change-start", disabled: !state.computers.length }, "Continue")));
+}
+
+/** Make a new image: Windows, or the one game disk. */
+function imageForm() {
+  const hasGames = state.images.some((image) => image.kind === "games");
+  const pro = state.editions.find((edition) => edition.name.endsWith(" Pro")) ?? state.editions[0];
+  newImage ??= { kind: "windows", name: "", size_gb: 128, edition: pro?.number ?? 0 };
+  if (hasGames) newImage.kind = "windows";
+  newImage.editor = state.computers.some((computer) => computer.mac === newImage.editor)
+    ? newImage.editor : state.computers[0]?.mac;
+  const isGames = newImage.kind === "games";
+  const kind = (value, label, text, size_gb) => h("label", { class: "choice" },
+    h("input", {
+      type: "radio", name: "image-kind", id: `kind-${value}`, checked: newImage.kind === value,
+      onchange: () => { Object.assign(newImage, { kind: value, size_gb, name: value === "games" ? "Games" : "" }); redraw(); },
+    }),
+    h("span", { class: "grow" }, h("strong", {}, label), h("span", { class: "muted" }, text)));
+  return details("new-image", state.images.length ? "Add another disk" : "Add Windows or a game disk",
+    h("form", {
+      class: "panel",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        try {
+          state = await call("/api/images", newImage);
+          newImage = null;
+          openDetails("new-image", false);
+          redraw();
+        } catch (error) {
+          alert(error.message);
+        }
+      },
+    },
+    !hasGames && h("div", { class: "choices" },
+      kind("windows", "Windows 11", "One Windows that many computers start from.", 128),
+      kind("games", "Game disk", "A second disk that every Windows computer gets, for games and other large programs.", 1000)),
+    h("label", { class: "field" }, "Name", h("input", {
+      type: "text", id: "image-name", value: newImage.name, maxLength: 30, placeholder: isGames ? "Games" : "Windows 11 for the lab",
+      oninput: (event) => { newImage.name = event.target.value; },
+    })),
+    !isGames && h("label", { class: "field" }, "Edition", h("select", {
+      id: "image-edition", onchange: (event) => { newImage.edition = Number(event.target.value); },
+    }, state.editions.map((edition) => h("option", { value: edition.number, selected: edition.number === newImage.edition }, edition.name)))),
+    h("label", { class: "field" }, "Size in GB", h("input", {
+      type: "number", id: "image-size", min: isGames ? 20 : 40, max: 16000, value: newImage.size_gb,
+      oninput: (event) => { newImage.size_gb = event.target.valueAsNumber || 0; },
+    })),
+    h("p", { class: "hint" }, `Only what is stored takes up space. This server has ${size(state.free_bytes)} free.`),
+    state.computers.length
+      ? chooseComputer("image-computer", newImage.editor, (value) => { newImage.editor = value; })
+      : h("p", { class: "notice warn" }, "Start one of the computers from the network once, so that it shows up here. It prepares the disk."),
+    !isGames && h("p", { class: "hint" }, "Every computer needs its own Windows license. This does not touch the disk inside the computer."),
+    h("button", { class: "primary", type: "submit", id: "image-create", disabled: !state.computers.length }, "Create")));
+}
+
+function redraw() {
+  shown = "";
+  showDashboard();
+}
+
 function systemsSection() {
   const chosen = state.systems.filter((system) => state.settings.systems.includes(system.id));
-  const online = chosen.filter((system) => !system.download);
+  const online = chosen.filter((system) => !system.download && !system.is_bundled);
   const leftover = state.systems.filter((system) => system.download?.version && !state.settings.systems.includes(system.id));
   return h("section", {}, h("h2", {}, "Systems"),
     h("ul", { class: "rows" }, chosen.filter((system) => system.download).map((system) => systemRow(system, true)),
@@ -552,6 +685,7 @@ function systemRow(system, inMenu) {
     needsIso && windowsGuide(),
     isWindows && inMenu && !state.windows.samba && h("p", { class: "notice warn" },
       "Windows also needs Samba on this server, for sharing its files. On a Mac, run: brew install samba. On Debian or Ubuntu, run: sudo apt install samba 7zip. Then restart BootDeck."),
+    isWindows && inMenu && state.windows.firewall && h("p", { class: "notice bad" }, state.windows.firewall),
     isWindows && inMenu && download.state === "ready" && details("drivers", "No disk or network in the Windows setup?",
       h("p", { class: "muted" }, "Some computers need drivers that Windows does not include, often for Intel storage (called VMD or RST). Get them from the computer maker, unpack them, and put the folder with the .inf files in data/drivers on this server. BootDeck loads them by itself the next time the setup starts.")),
     download.state === "downloading" && h("progress", { max: download.total_bytes || 1, value: download.done_bytes, "aria-label": `${system.label} download` }));
@@ -560,8 +694,10 @@ function systemRow(system, inMenu) {
 function instructions() {
   return h("section", { class: "guide" }, h("h2", {}, "Start a computer"),
     h("ol", {},
-      h("li", {}, h("strong", {}, "Connect a network cable"), " to the same router. Starting over Wi-Fi does not work."),
-      h("li", {}, h("strong", {}, "Turn off Secure Boot"), " in its BIOS settings, and turn on network boot or PXE."),
+      h("li", {}, h("strong", {}, "Connect a network cable"), " to the same router."),
+      state.settings.secure_boot
+        ? h("li", {}, h("strong", {}, "Turn on network boot"), " in its BIOS settings, also called PXE. Secure Boot can stay on.")
+        : h("li", {}, h("strong", {}, "Turn off Secure Boot"), " in its BIOS settings, and turn on network boot or PXE."),
       h("li", {}, h("strong", {}, "Open the boot menu"), " while it turns on, and choose the IPv4 network entry."),
     ),
     h("table", {}, h("caption", {}, "Boot menu keys"),

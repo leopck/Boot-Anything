@@ -1,6 +1,7 @@
 name: Release
 
-# Publishes ghcr.io/leopck/bootdeck for Intel, AMD and Arm servers when a version is tagged.
+# When a version is tagged, publishes ghcr.io/leopck/bootdeck for Intel, AMD and Arm servers, and
+# attaches the Linux for Wi-Fi to the release.
 on:
   push:
     tags: ["v*"]
@@ -10,6 +11,23 @@ permissions:
   packages: write
 
 jobs:
+  wifi:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin python3-pil
+      - run: |
+          sudo ln -s /usr/bin/gcc /usr/local/bin/x86_64-linux-gnu-gcc || true
+          linux/build.py
+      - run: gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: gh release upload "$GITHUB_REF_NAME" linux/out/bootdeck-wifi.efi --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   image:
     runs-on: ubuntu-latest
     steps:

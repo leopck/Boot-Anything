@@ -1,3 +1,15 @@
+diff --git a/src/Makefile b/src/Makefile
+index 8ab775893..20aa4ba37 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -105,6 +105,7 @@ SRCDIRS		+= interface/hyperv
+ SRCDIRS		+= tests tests/wycheproof
+ SRCDIRS		+= crypto crypto/mishmash
+ SRCDIRS		+= hci hci/commands hci/tui
++SRCDIRS		+= bootdeck
+ SRCDIRS		+= hci/mucurses hci/mucurses/widgets
+ SRCDIRS		+= hci/keymap
+ SRCDIRS		+= usr
 diff --git a/src/arch/x86/interface/pcbios/vesafb.c b/src/arch/x86/interface/pcbios/vesafb.c
 index 961160ff8..3dcd0b9b6 100644
 --- a/src/arch/x86/interface/pcbios/vesafb.c
@@ -58,8 +70,42 @@ index 961160ff8..3dcd0b9b6 100644
  	vesafb.font.height = VESAFB_CHAR_HEIGHT;
  	vesafb.font.glyph = vesafb_glyph;
  }
+diff --git a/src/config/config.c b/src/config/config.c
+index 1995b8cd4..dbd809cf1 100644
+--- a/src/config/config.c
++++ b/src/config/config.c
+@@ -26,6 +26,7 @@ FILE_SECBOOT ( PERMITTED );
+ #include <config/console.h>
+ #include <config/sideband.h>
+ #include <config/settings.h>
++#include <config/bootdeck.h>
+ 
+ /** @file
+  *
+diff --git a/src/core/exec.c b/src/core/exec.c
+index 4db1248b0..5763b5a99 100644
+--- a/src/core/exec.c
++++ b/src/core/exec.c
+@@ -38,6 +38,7 @@ FILE_SECBOOT ( PERMITTED );
+ #include <ipxe/parseopt.h>
+ #include <ipxe/settings.h>
+ #include <ipxe/shell.h>
++#include <ipxe/menu_gui.h>
+ 
+ /** @file
+  *
+@@ -98,6 +99,9 @@ int execv ( const char *command, char * const argv[] ) {
+ 	rc = -ENOEXEC;
+ 
+  done:
++	/* Let the graphical page show a failure that printed a message */
++	menu_gui_command_done ( rc );
++
+ 	/* Store error number, if an error occurred */
+ 	if ( rc ) {
+ 		errno = rc;
 diff --git a/src/core/fbcon.c b/src/core/fbcon.c
-index 5d95ab775..c1fc639f5 100644
+index 5d95ab775..16bf17a1d 100644
 --- a/src/core/fbcon.c
 +++ b/src/core/fbcon.c
 @@ -42,6 +42,9 @@ FILE_SECBOOT ( PERMITTED );
@@ -230,7 +276,7 @@ index 5d95ab775..c1fc639f5 100644
  		} else if ( aspect == 22 ) {
  			fbcon->bold = 0;
  		} else if ( ( aspect >= 30 ) && ( aspect <= 37 ) ) {
-@@ -452,6 +490,20 @@ static struct ansiesc_handler fbcon_ansiesc_handlers[] = {
+@@ -452,6 +490,66 @@ static struct ansiesc_handler fbcon_ansiesc_handlers[] = {
  	{ 0, NULL }
  };
  
@@ -248,26 +294,73 @@ index 5d95ab775..c1fc639f5 100644
 +	}
 +}
 +
++/**
++ * Move the text to part of the screen
++ *
++ * @v fbcon		Frame buffer console
++ * @v x			Left edge, in pixels
++ * @v y			Top edge, in pixels
++ * @v width		Width, in pixels
++ * @v height		Height, in pixels
++ *
++ * The area shrinks to whole characters. The text starts again at the top
++ * left.
++ */
++void fbcon_set_text_area ( struct fbcon *fbcon, unsigned int x,
++			   unsigned int y, unsigned int width,
++			   unsigned int height ) {
++	struct fbcon_geometry *pixel = fbcon->pixel;
++	struct fbcon_font *font = fbcon->font;
++	unsigned int columns = ( width / font->width );
++	unsigned int rows = ( height / font->height );
++
++	if ( ( x + width ) > pixel->width )
++		return;
++	if ( ( y + height ) > pixel->height )
++		return;
++	if ( columns > fbcon->text.count )
++		columns = fbcon->text.count;
++	if ( ( columns * rows ) > fbcon->text.count )
++		rows = ( fbcon->text.count / columns );
++	if ( ! ( columns && rows ) )
++		return;
++	fbcon->margin.left = ( x + ( ( width % font->width ) / 2 ) );
++	fbcon->margin.top = ( y + ( ( height % font->height ) / 2 ) );
++	fbcon->margin.right = ( pixel->width - fbcon->margin.left -
++				( columns * font->width ) );
++	fbcon->margin.bottom = ( pixel->height - fbcon->margin.top -
++				 ( rows * font->height ) );
++	fbcon->indent = ( ( fbcon->margin.top * pixel->stride ) +
++			  ( fbcon->margin.left * pixel->len ) );
++	fbcon->character.width = columns;
++	fbcon->character.height = rows;
++	fbcon->xpos = 0;
++	fbcon->ypos = 0;
++	fbcon_clear ( fbcon, 0 );
++	console_set_size ( columns, rows );
++}
++
  /**
   * Print a character to current cursor position
   *
-@@ -461,6 +513,15 @@ static struct ansiesc_handler fbcon_ansiesc_handlers[] = {
+@@ -461,6 +559,16 @@ static struct ansiesc_handler fbcon_ansiesc_handlers[] = {
  void fbcon_putchar ( struct fbcon *fbcon, int character ) {
  	struct fbcon_text_cell *cell;
  
-+	/* Start with an empty screen if something was drawn over the text */
-+	if ( fbcon->overlaid ) {
-+		fbcon->overlaid = 0;
++	/* Text after a page drawn over the console starts on a fresh page */
++	if ( fbcon->overlay && ! fbcon->overlay_text ) {
++		fbcon->overlay_text = 1;
 +		fbcon->xpos = 0;
 +		fbcon->ypos = 0;
++		fbcon->overlay->text ( fbcon );
 +		fbcon_clear ( fbcon, 0 );
-+		fbcon_draw_background ( fbcon );
 +	}
++	fbcon->printed++;
 +
  	/* Intercept ANSI escape sequences */
  	character = ansiesc_process ( &fbcon->ctx, character );
  	if ( character < 0 )
-@@ -494,9 +555,10 @@ void fbcon_putchar ( struct fbcon *fbcon, int character ) {
+@@ -494,9 +602,10 @@ void fbcon_putchar ( struct fbcon *fbcon, int character ) {
  	default:
  		/* Print character at current cursor position */
  		cell = fbcon_cell ( fbcon, fbcon->xpos, fbcon->ypos );
@@ -279,7 +372,7 @@ index 5d95ab775..c1fc639f5 100644
  		fbcon_draw ( fbcon, cell, fbcon->xpos, fbcon->ypos );
  
  		/* Advance cursor */
-@@ -565,8 +627,12 @@ static int fbcon_picture_init ( struct fbcon *fbcon,
+@@ -565,8 +674,12 @@ static int fbcon_picture_init ( struct fbcon *fbcon,
  	       fbcon, width, height, xgap, ( xgap + pixbuf->width ), ygap,
  	       ( ygap + pixbuf->height ) );
  
@@ -293,7 +386,7 @@ index 5d95ab775..c1fc639f5 100644
  	for ( y = 0 ; y < height ; y++ ) {
  		offset = ( indent + ( y * pixel->stride ) );
  		rgb = pixbuf_pixel ( pixbuf, ( ( xgap < 0 ) ? -xgap : 0 ),
-@@ -666,7 +732,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -666,7 +779,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
  	/* Expand margin to accommodate whole characters */
  	width = ( pixel->width - fbcon->margin.left - fbcon->margin.right );
  	height = ( pixel->height - fbcon->margin.top - fbcon->margin.bottom );
@@ -302,7 +395,7 @@ index 5d95ab775..c1fc639f5 100644
  		DBGC ( fbcon, "FBCON %p has unusable character area "
  		       "[%d-%d),[%d-%d)\n", fbcon, fbcon->margin.left,
  		       ( pixel->width - fbcon->margin.right ),
-@@ -675,7 +741,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -675,7 +788,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
  		rc = -EINVAL;
  		goto err_margin;
  	}
@@ -311,7 +404,7 @@ index 5d95ab775..c1fc639f5 100644
  	ygap = ( height % font->height );
  	fbcon->margin.left += ( xgap / 2 );
  	fbcon->margin.top += ( ygap / 2 );
-@@ -685,9 +751,9 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -685,9 +798,9 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
  			  ( fbcon->margin.left * pixel->len ) );
  
  	/* Derive character geometry from pixel geometry */
@@ -323,7 +416,23 @@ index 5d95ab775..c1fc639f5 100644
  	fbcon->character.stride = ( pixel->stride * font->height );
  	DBGC ( fbcon, "FBCON %p is pixel %dx%d, char %dx%d at "
  	       "[%d-%d),[%d-%d)\n", fbcon, fbcon->pixel->width,
-@@ -711,21 +777,17 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -701,9 +814,12 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+ 	fbcon_set_default_foreground ( fbcon );
+ 	fbcon_set_default_background ( fbcon );
+ 
+-	/* Allocate and initialise stored character array */
+-	fbcon->text.cells = umalloc ( fbcon->character.width *
+-				      fbcon->character.height *
++	/* Allocate and initialise stored character array, with room
++	 * for text anywhere on the screen (see fbcon_set_text_area())
++	 */
++	fbcon->text.count = ( ( pixel->width / font->width ) *
++			      ( pixel->height / font->height ) );
++	fbcon->text.cells = umalloc ( fbcon->text.count *
+ 				      sizeof ( fbcon->text.cells[0] ) );
+ 	if ( ! fbcon->text.cells ) {
+ 		rc = -ENOMEM;
+@@ -711,21 +827,17 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
  	}
  	fbcon_clear ( fbcon, 0 );
  
@@ -347,7 +456,7 @@ index 5d95ab775..c1fc639f5 100644
  	return 0;
  
  	ufree ( fbcon->picture.start );
-@@ -744,6 +806,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -744,6 +856,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
   */
  void fbcon_fini ( struct fbcon *fbcon ) {
  
@@ -355,8 +464,39 @@ index 5d95ab775..c1fc639f5 100644
  	ufree ( fbcon->text.cells );
  	ufree ( fbcon->picture.start );
  }
+diff --git a/src/core/monojob.c b/src/core/monojob.c
+index 7e9e82a80..a5af1e2b7 100644
+--- a/src/core/monojob.c
++++ b/src/core/monojob.c
+@@ -34,6 +34,7 @@ FILE_SECBOOT ( PERMITTED );
+ #include <ipxe/job.h>
+ #include <ipxe/monojob.h>
+ #include <ipxe/timer.h>
++#include <ipxe/menu_gui.h>
+ 
+ /** @file
+  *
+@@ -140,7 +141,9 @@ int monojob_wait ( const char *string, unsigned long timeout ) {
+ 
+ 		/* Display progress, if applicable */
+ 		elapsed = ( now - last_display );
+-		if ( string && ( elapsed >= TICKS_PER_SEC ) ) {
++		if ( string && menu_gui_progress ( string, &progress ) ) {
++			/* Shown as a bar on the graphical page */
++		} else if ( string && ( elapsed >= TICKS_PER_SEC ) ) {
+ 
+ 			/* Clear any previous progress string */
+ 			monojob_clear ( clear_len );
+@@ -175,6 +178,7 @@ int monojob_wait ( const char *string, unsigned long timeout ) {
+ 
+ 	monojob_clear ( clear_len );
+ 	if ( string ) {
++		menu_gui_progress_done ( rc );
+ 		if ( rc ) {
+ 			printf ( " %s\n", strerror ( rc ) );
+ 		} else {
 diff --git a/src/hci/tui/menu_ui.c b/src/hci/tui/menu_ui.c
-index b085be1bd..b0c514046 100644
+index b085be1bd..9b7858489 100644
 --- a/src/hci/tui/menu_ui.c
 +++ b/src/hci/tui/menu_ui.c
 @@ -39,6 +39,7 @@ FILE_SECBOOT ( PERMITTED );
@@ -376,25 +516,26 @@ index b085be1bd..b0c514046 100644
  };
  
  /**
-@@ -75,6 +78,14 @@ static void draw_menu_item ( struct menu_ui *ui, unsigned int index ) {
+@@ -75,6 +78,12 @@ static void draw_menu_item ( struct menu_ui *ui, unsigned int index ) {
  	size_t max_len;
  	size_t len;
  
-+	/* The graphical menu is always redrawn as a whole */
++	/* The graphical menu redraws whatever changed */
 +	if ( ui->graphical ) {
-+		menu_gui_draw ( ui->dynui, ui->scroll.current,
-+				( ( ui->timeout + TICKS_PER_SEC - 1 ) /
-+				  TICKS_PER_SEC ) );
++		menu_gui_draw ( ui->dynui, ui->scroll.current, ui->timeout );
 +		return;
 +	}
 +
  	/* Move to start of row */
  	row_offset = ( index - ui->scroll.first );
  	move ( ( MENU_ROW + row_offset ), MENU_COL );
-@@ -178,6 +189,15 @@ static int menu_loop ( struct menu_ui *ui, struct dynamic_item **selected ) {
+@@ -177,7 +186,17 @@ static int menu_loop ( struct menu_ui *ui, struct dynamic_item **selected ) {
+ 
  		/* Get key */
  		move = SCROLL_NONE;
- 		key = getkey ( timeout );
+-		key = getkey ( timeout );
++		key = ( ui->graphical ? menu_gui_getkey ( timeout ) :
++			getkey ( timeout ) );
 +
 +		/* Switch to another section, if applicable */
 +		if ( ui->graphical ) {
@@ -407,7 +548,7 @@ index b085be1bd..b0c514046 100644
  		if ( key < 0 ) {
  			/* Choose default if we finally time out */
  			if ( ui->timeout == 0 )
-@@ -218,6 +238,8 @@ static int menu_loop ( struct menu_ui *ui, struct dynamic_item **selected ) {
+@@ -218,6 +237,8 @@ static int menu_loop ( struct menu_ui *ui, struct dynamic_item **selected ) {
  		while ( move ) {
  			move = jump_scroll_move ( &ui->scroll, move );
  			item = dynui_item ( ui->dynui, ui->scroll.current );
@@ -416,7 +557,7 @@ index b085be1bd..b0c514046 100644
  			if ( item->name )
  				break;
  		}
-@@ -289,6 +311,14 @@ int show_menu ( struct dynamic_ui *dynui, unsigned long timeout,
+@@ -289,6 +310,16 @@ int show_menu ( struct dynamic_ui *dynui, unsigned long timeout,
  		return -ENOENT;
  	}
  
@@ -425,26 +566,16 @@ index b085be1bd..b0c514046 100644
 +	if ( ui.graphical ) {
 +		ui.scroll.rows = ui.scroll.count;
 +		draw_menu_item ( &ui, ui.scroll.current );
-+		return menu_loop ( &ui, selected );
++		rc = menu_loop ( &ui, selected );
++		menu_gui_close ( ( rc == 0 ) ? *selected : NULL );
++		return rc;
 +	}
 +
  	/* Initialise screen */
  	initscr();
  	start_color();
-diff --git a/src/include/ipxe/errfile.h b/src/include/ipxe/errfile.h
-index 8f6e84433..2c7ac968a 100644
---- a/src/include/ipxe/errfile.h
-+++ b/src/include/ipxe/errfile.h
-@@ -461,6 +461,7 @@ FILE_SECBOOT ( PERMITTED );
- #define ERRFILE_tlskey		      ( ERRFILE_OTHER | 0x006e0000 )
- #define ERRFILE_gcm		      ( ERRFILE_OTHER | 0x006f0000 )
- #define ERRFILE_tlsfmt		      ( ERRFILE_OTHER | 0x00700000 )
-+#define ERRFILE_menu_gui	      ( ERRFILE_OTHER | 0x00710000 )
- 
- /** @} */
- 
 diff --git a/src/include/ipxe/fbcon.h b/src/include/ipxe/fbcon.h
-index 75cda3390..e4088393c 100644
+index 75cda3390..ca99484cb 100644
 --- a/src/include/ipxe/fbcon.h
 +++ b/src/include/ipxe/fbcon.h
 @@ -15,32 +15,23 @@ FILE_SECBOOT ( PERMITTED );
@@ -505,7 +636,7 @@ index 75cda3390..e4088393c 100644
  /** A frame buffer text cell */
  struct fbcon_text_cell {
  	/** Foreground colour */
-@@ -95,6 +99,8 @@ struct fbcon_text_cell {
+@@ -95,12 +99,31 @@ struct fbcon_text_cell {
  	uint32_t background;
  	/** Unicode character */
  	unsigned int character;
@@ -514,7 +645,30 @@ index 75cda3390..e4088393c 100644
  };
  
  /** A frame buffer text array */
-@@ -131,8 +137,8 @@ struct fbcon {
+ struct fbcon_text {
+ 	/** Stored text cells */
+ 	struct fbcon_text_cell *cells;
++	/** Number of cells allocated */
++	unsigned int count;
++};
++
++struct fbcon;
++
++/** A page drawn over the console by something else */
++struct fbcon_overlay {
++	/**
++	 * Prepare the screen for text that follows the page
++	 *
++	 * @v fbcon		Frame buffer console
++	 *
++	 * Called before the first character after the page is drawn. It
++	 * draws what goes behind the text, and may move the text area.
++	 */
++	void ( * text ) ( struct fbcon *fbcon );
+ };
+ 
+ /** A frame buffer background picture */
+@@ -131,8 +154,8 @@ struct fbcon {
  	uint32_t foreground;
  	/** Text background raw colour */
  	uint32_t background;
@@ -525,31 +679,41 @@ index 75cda3390..e4088393c 100644
  	/** Text cursor X position */
  	unsigned int xpos;
  	/** Text cursor Y position */
-@@ -147,6 +153,8 @@ struct fbcon {
+@@ -147,6 +170,12 @@ struct fbcon {
  	struct fbcon_picture picture;
  	/** Display cursor */
  	int show_cursor;
-+	/** Something else was drawn over the text, which is out of date */
-+	int overlaid;
++	/** Page drawn over the console, or NULL */
++	struct fbcon_overlay *overlay;
++	/** Text has been printed since the page was drawn */
++	int overlay_text;
++	/** Number of characters printed, for noticing new output */
++	unsigned long printed;
  };
  
  extern int fbcon_init ( struct fbcon *fbcon, void *start,
-@@ -156,5 +164,9 @@ extern int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -156,5 +185,12 @@ extern int fbcon_init ( struct fbcon *fbcon, void *start,
  			struct console_configuration *config );
  extern void fbcon_fini ( struct fbcon *fbcon );
  extern void fbcon_putchar ( struct fbcon *fbcon, int character );
 +extern uint32_t fbcon_colour ( struct fbcon *fbcon, uint32_t rgb );
++extern void fbcon_set_text_area ( struct fbcon *fbcon, unsigned int x,
++				  unsigned int y, unsigned int width,
++				  unsigned int height );
 +
 +/** The frame buffer console in use, or NULL */
 +extern struct fbcon *fbcon_active;
  
  #endif /* _IPXE_FBCON_H */
 diff --git a/src/interface/efi/efi_fbcon.c b/src/interface/efi/efi_fbcon.c
-index 3896fd4d1..8ee49ad88 100644
+index 3896fd4d1..e046ffbcb 100644
 --- a/src/interface/efi/efi_fbcon.c
 +++ b/src/interface/efi/efi_fbcon.c
-@@ -33,20 +33,17 @@ FILE_SECBOOT ( PERMITTED );
+@@ -31,23 +31,46 @@ FILE_SECBOOT ( PERMITTED );
+  *
+  */
  
++#include <stdlib.h>
  #include <string.h>
  #include <strings.h>
 -#include <ctype.h>
@@ -563,14 +727,39 @@ index 3896fd4d1..8ee49ad88 100644
  #include <ipxe/fbcon.h>
  #include <ipxe/console.h>
  #include <ipxe/uaccess.h>
--#include <ipxe/umalloc.h>
+ #include <ipxe/umalloc.h>
 -#include <ipxe/rotate.h>
++#include <ipxe/deflate.h>
  #include <config/console.h>
-+#include "console_font.h"
  
++/** A built-in font, compressed: printable ASCII, then the same in bold */
++struct efifb_packed_font {
++	/** Character width (in pixels) */
++	unsigned int width;
++	/** Character height (in pixels) */
++	unsigned int height;
++	/** Coverage of each pixel of each glyph, compressed with zlib */
++	const uint8_t *data;
++	/** Length of compressed data */
++	size_t len;
++};
++
++#include "console_font.h"
++
++/** Number of glyphs in each font */
++#define EFIFB_GLYPHS ( 2 * ( '~' - ' ' + 1 ) )
++
++/** Screens at least this high get the middle and the largest font */
++#define EFIFB_MIDDLE_FONT_HEIGHT 1050
++#define EFIFB_LARGE_FONT_HEIGHT 1400
++
++/** The largest mode that the firmware may start in and still be kept */
++#define EFIFB_KEEP_MAX_PIXELS ( 3840 * 2400 )
++
  /* Avoid dragging in EFI console if not otherwise used */
  extern struct console_driver efi_console;
-@@ -64,12 +61,6 @@ struct console_driver efi_console __attribute__ (( weak ));
+ struct console_driver efi_console __attribute__ (( weak ));
+@@ -64,12 +87,6 @@ struct console_driver efi_console __attribute__ (( weak ));
  #define CONSOLE_EFIFB ( CONSOLE_USAGE_ALL & ~CONSOLE_USAGE_LOG )
  #endif
  
@@ -583,7 +772,7 @@ index 3896fd4d1..8ee49ad88 100644
  /* Forward declaration */
  struct console_driver efifb_console __console_driver;
  
-@@ -77,8 +68,6 @@ struct console_driver efifb_console __console_driver;
+@@ -77,8 +94,6 @@ struct console_driver efifb_console __console_driver;
  struct efifb {
  	/** EFI graphics output protocol */
  	EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
@@ -592,7 +781,7 @@ index 3896fd4d1..8ee49ad88 100644
  	/** Saved mode */
  	UINT32 saved_mode;
  
-@@ -92,239 +81,33 @@ struct efifb {
+@@ -92,238 +107,84 @@ struct efifb {
  	struct fbcon_colour_map map;
  	/** Font definition */
  	struct fbcon_font font;
@@ -602,6 +791,10 @@ index 3896fd4d1..8ee49ad88 100644
 -	unsigned int dynamic[EFIFB_DYNAMIC];
 -	/** Next dynamic character cache entry to evict */
 -	unsigned int next;
++	/** Unpacked glyphs of each built-in font, or NULL */
++	uint8_t *glyphs[ sizeof ( efifb_fonts ) / sizeof ( efifb_fonts[0] ) ];
++	/** Glyphs of the font in use */
++	const uint8_t *font_glyphs;
  };
  
  /** The EFI frame buffer */
@@ -746,24 +939,44 @@ index 3896fd4d1..8ee49ad88 100644
 -
 -		/* Non-ASCII character: use dynamic glyph cache */
 -		index = efifb_dynamic ( character );
--	}
--
++	/* The font covers printable ASCII */
++	if ( character < ' ' ) {
++		character = ' ';
++	} else if ( character > '~' ) {
++		character = '?';
+ 	}
++	index = ( character - ' ' );
++	if ( bold )
++		index += ( '~' - ' ' + 1 );
+ 
 -	/* Return cached glyph */
 -	return &efifb.glyphs[ index * efifb.font.height ];
--}
--
--/**
++	return &efifb.font_glyphs[ index * efifb.font.width *
++				   efifb.font.height ];
+ }
+ 
+ /**
 - * Get character glyphs
-- *
-- * @ret rc		Return status code
-- */
++ * Choose the built-in font for the screen's height, unpacking it once
+  *
++ * @v height		Screen height (in pixels)
+  * @ret rc		Return status code
+  */
 -static int efifb_glyphs ( void ) {
 -	unsigned int character;
 -	int height;
 -	int max;
 -	size_t len;
--	int rc;
--
++static int efifb_choose_font ( unsigned int height ) {
++	unsigned int index = ( ( height >= EFIFB_LARGE_FONT_HEIGHT ) ? 2 :
++			       ( height >= EFIFB_MIDDLE_FONT_HEIGHT ) ? 1 : 0 );
++	const struct efifb_packed_font *packed = &efifb_fonts[index];
++	size_t len = ( packed->width * packed->height * EFIFB_GLYPHS );
++	struct deflate *deflate = NULL;
++	struct deflate_chunk out;
++	uint8_t *glyphs = NULL;
+ 	int rc;
+ 
 -	/* Get font height.  The GetFontInfo() call nominally returns
 -	 * this information in an EFI_FONT_DISPLAY_INFO structure, but
 -	 * is known to fail on many UEFI implementations.  Instead, we
@@ -783,17 +996,18 @@ index 3896fd4d1..8ee49ad88 100644
 -		if ( height < 0 ) {
 -			rc = height;
 -			goto err_height;
--		}
++	if ( ! efifb.glyphs[index] ) {
++		glyphs = umalloc ( len );
++		deflate = zalloc ( sizeof ( *deflate ) );
++		if ( ! ( glyphs && deflate ) ) {
++			rc = -ENOMEM;
++			goto err;
+ 		}
 -
 -		/* Calculate maximum height */
 -		if ( max < height )
 -			max = height;
-+	/* The font covers printable ASCII */
-+	if ( character < ' ' ) {
-+		character = ' ';
-+	} else if ( character > '~' ) {
-+		character = '?';
- 	}
+-	}
 -	if ( ! max ) {
 -		DBGC ( &efifb, "EFIFB could not get font height\n" );
 -		return -ENOENT;
@@ -817,35 +1031,75 @@ index 3896fd4d1..8ee49ad88 100644
 -			efifb_draw_unknown ( character );
 -			continue;
 -		}
-+	index = ( character - ' ' );
-+	if ( bold )
-+		index += ( '~' - ' ' + 1 );
- 
+-
 -		/* Get glyph */
 -		height = efifb_draw ( character, character, 0 );
 -		if ( height < 0 ) {
 -			rc = height;
 -			goto err_draw;
--		}
--	}
++		deflate_init ( deflate, DEFLATE_ZLIB );
++		deflate_chunk_init ( &out, glyphs, 0, len );
++		if ( ( rc = deflate_inflate ( deflate, packed->data,
++					      packed->len, &out ) ) != 0 )
++			goto err;
++		if ( ! ( deflate_finished ( deflate ) &&
++			 ( out.offset == len ) ) ) {
++			rc = -EINVAL;
++			goto err;
+ 		}
++		free ( deflate );
++		efifb.glyphs[index] = glyphs;
+ 	}
 -
 -	/* Clear dynamic glyph character cache */
 -	memset ( efifb.dynamic, 0, sizeof ( efifb.dynamic ) );
 -
--	efifb.font.glyph = efifb_glyph;
--	return 0;
--
++	efifb.font.width = packed->width;
++	efifb.font.height = packed->height;
+ 	efifb.font.glyph = efifb_glyph;
++	efifb.font_glyphs = efifb.glyphs[index];
+ 	return 0;
+ 
 - err_draw:
 -	ufree ( efifb.glyphs );
 - err_alloc:
 - err_height:
--	return rc;
-+	return &console_coverage[ index * CONSOLE_CELL_WIDTH *
-+				  CONSOLE_CELL_HEIGHT ];
++ err:
++	free ( deflate );
++	ufree ( glyphs );
+ 	return rc;
  }
  
- /**
-@@ -528,19 +311,10 @@ static int efifb_init ( struct console_configuration *config ) {
+@@ -422,6 +283,7 @@ static int efifb_select_mode ( unsigned int min_width, unsigned int min_height,
+ 	EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
+ 	int best_mode_number = -ENOENT;
+ 	unsigned int best_score = INT_MAX;
++	unsigned int pixels;
+ 	unsigned int score;
+ 	unsigned int mode;
+ 	int bpp;
+@@ -461,10 +323,17 @@ static int efifb_select_mode ( unsigned int min_width, unsigned int min_height,
+ 		 * score.  We choose the scoring system to favour
+ 		 * modes close to the specified width and height;
+ 		 * within modes of the same width and height we prefer
+-		 * a higher colour depth.
++		 * a higher colour depth.  The mode that the firmware
++		 * started in is usually the screen's own resolution,
++		 * which looks sharpest, so it wins if it is large
++		 * enough and not so large that drawing becomes slow.
+ 		 */
+-		score = ( ( info->HorizontalResolution *
+-			    info->VerticalResolution ) - bpp );
++		pixels = ( info->HorizontalResolution *
++			   info->VerticalResolution );
++		score = ( pixels - bpp );
++		if ( ( mode == efifb.saved_mode ) &&
++		     ( pixels <= EFIFB_KEEP_MAX_PIXELS ) )
++			score = 0;
+ 		if ( score < best_score ) {
+ 			best_mode_number = mode;
+ 			best_score = score;
+@@ -528,20 +397,6 @@ static int efifb_init ( struct console_configuration *config ) {
  	}
  	efifb.gop = interface;
  
@@ -862,14 +1116,27 @@ index 3896fd4d1..8ee49ad88 100644
 -	/* Locate glyphs */
 -	if ( ( rc = efifb_glyphs() ) != 0 )
 -		goto err_glyphs;
-+	/* Describe the built-in font */
-+	efifb.font.width = CONSOLE_CELL_WIDTH;
-+	efifb.font.height = CONSOLE_CELL_HEIGHT;
-+	efifb.font.glyph = efifb_glyph;
- 
+-
  	/* Save original mode */
  	efifb.saved_mode = efifb.gop->Mode->Mode;
-@@ -595,9 +369,6 @@ static int efifb_init ( struct console_configuration *config ) {
+ 
+@@ -576,6 +431,10 @@ static int efifb_init ( struct console_configuration *config ) {
+ 	efifb.pixel.len = ( ( bpp + 7 ) / 8 );
+ 	efifb.pixel.stride = ( efifb.pixel.len * info->PixelsPerScanLine );
+ 
++	/* Use a font that suits the screen */
++	if ( ( rc = efifb_choose_font ( efifb.pixel.height ) ) != 0 )
++		goto err_font;
++
+ 	/* Populate frame buffer address */
+ 	efifb.start = efifb.gop->Mode->FrameBufferBase;
+ 	DBGC ( &efifb, "EFIFB using mode %d (%dx%d %dbpp at %#08lx)\n",
+@@ -591,13 +450,11 @@ static int efifb_init ( struct console_configuration *config ) {
+ 
+ 	fbcon_fini ( &efifb.fbcon );
+  err_fbcon_init:
++ err_font:
+  err_map:
  	efifb_restore();
   err_set_mode:
   err_select_mode:
@@ -879,7 +1146,7 @@ index 3896fd4d1..8ee49ad88 100644
   err_locate_gop:
  	return rc;
  }
-@@ -613,9 +384,6 @@ static void efifb_fini ( void ) {
+@@ -613,9 +470,6 @@ static void efifb_fini ( void ) {
  
  	/* Restore saved mode */
  	efifb_restore();

@@ -47,6 +47,8 @@ set internet Not checked yet
 @start
 
 :theme
+# The officially signed iPXE can show pictures, but not this menu's graphics.
+isset ${signed} && goto plain ||
 console --x 1024 --y 768 --left 80 --right 64 --top 64 --bottom 56 --picture ${base}/menu.png && goto graphical || goto plain
 :graphical
 set t ${tab}
@@ -79,7 +81,7 @@ item --gap Address${tab}${netX/ip}
 item --gap Router${tab}${netX/gateway}
 item --gap Internet${tab}${internet}
 item --gap ${space}
-item --key 1 globe_check Check the internet connection
+item --key 1 globe_check Check the internet connection${t}Installers and some systems load from the internet. This tests whether this computer gets there.
 goto show
 
 :tab_power
@@ -128,8 +130,12 @@ echo
 isset ${elsewhere} && imgfetch --timeout 3000 --name note ${base}/from/${netX/mac:hexhyp}/started?name=${name:uristring} && imgfree note ||
 isset ${initrd} && set load initrd=initrd || clear load
 kernel ${kernel} ${load} ${args} || goto failed
-isset ${initrd} || goto hand_over
+isset ${initrd} || goto start_shim
 initrd --name initrd ${initrd} || goto failed
+# With Secure Boot on, a kernel starts only through the shim of its own distribution.
+:start_shim
+isset ${shim} || goto hand_over
+shim ${shim} || goto failed
 goto hand_over
 
 :start_memtest
@@ -143,7 +149,8 @@ goto hand_over
 # otherwise, and some laptops with USB network adapters then freeze as the system starts.
 :hand_over
 console ||
-ifclose
+# With Secure Boot on, the shim needs the adapter until the end.
+iseq ${efi/SecureBoot} 01 || ifclose
 echo Files loaded, starting ${name}
 boot || goto failed
 
@@ -171,6 +178,12 @@ poweroff || goto failed
 console ||
 echo Type "exit" to return to the menu.
 shell
+goto theme
+
+:needs_uefi
+echo
+echo This needs a computer that starts with UEFI. This one uses the older BIOS way.
+prompt Press any key to return to the menu. ||
 goto theme
 
 :failed

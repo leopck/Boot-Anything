@@ -130,3 +130,24 @@ def find_reply_interface(interface: Interface) -> str | None:
         return match[1] if match else None
     routes = json.loads(_output("ip", "-j", "route", "get", neighbour) or "[]")
     return routes[0].get("dev") if routes else None
+
+
+def parse_mac(text: str) -> str | None:
+    """The first hardware address in the output of `ip neigh` or `arp`, written the usual way."""
+    match = re.search(r"\b[0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5}\b", text.lower())
+    return ":".join(part.zfill(2) for part in match[0].split(":")) if match else None
+
+
+def is_computer_at(mac: str, address: str) -> bool:
+    """Whether the computer with this hardware address uses this IP address, as far as this server saw.
+
+    The server's own addresses pass, because a virtual machine on the server borrows one of them.
+    """
+    if platform.system() == "Darwin":
+        neighbour = _output("arp", "-n", address)
+        own = {address for _, address, _ in parse_ifconfig(_output("ifconfig", "-a"))}
+    else:
+        neighbour = _output("ip", "neigh", "show", address)
+        own = {interface.address for interface in list_interfaces()}
+    # QEMU's user networking makes a virtual machine on the server talk from the loopback address.
+    return address in own or ipaddress.ip_address(address).is_loopback or parse_mac(neighbour) == mac

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import resource
 import signal
 import socket
 import sys
@@ -18,6 +19,7 @@ from .network import list_interfaces
 from .server import Server
 
 DEFAULT_PORT = 8080
+MANY_FILES = (1 << 16, 10240)
 
 
 def _parse_arguments() -> argparse.Namespace:
@@ -47,10 +49,22 @@ def is_port_taken(port: int, addresses: list[str]) -> bool:
     return False
 
 
+def allow_many_files() -> None:
+    """Every computer on a network disk needs about 25 open files, and macOS allows only 256 by default."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    for wanted in MANY_FILES:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, min(hard, wanted)), hard))
+            return
+        except (ValueError, OSError):
+            continue  # macOS has a lower limit of its own that it does not report.
+
+
 def main() -> int:
     arguments = _parse_arguments()
     logging.basicConfig(
         level=logging.DEBUG if arguments.verbose else logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    allow_many_files()
     addresses = [interface.address for interface in list_interfaces()]
     if is_port_taken(arguments.port, ["127.0.0.1", *addresses]):
         print(f"Another program already uses port {arguments.port}. Stop it, or choose another port with --port.",

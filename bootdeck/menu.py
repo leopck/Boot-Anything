@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 
+from . import autoinstall
+from .autoinstall import Plan
 from .catalog import BY_ID, SYSTEMS, Kind, Section, System
-from .settings import START_FROM_DISK, CustomSystem, Settings
+from .games import GameFile
+from .images import Image
+from .prepare import FILES
+from .rules import OneTimeStart
+from .secureboot import secure_boot_start
+from .settings import IMAGE_PREFIX, START_FROM_DISK, CustomSystem, Settings
 
 TEMPLATE = Path(__file__).with_name("menu.ipxe.in")
+PICTURES = Path(__file__).with_name("boot") / "pictures"
 CUSTOM_PAGE = "Custom"
+DESKTOPS_PAGE = "Desktops"
+CHANGE_COUNTDOWN_S = 10
+"""How long a computer that changes an image waits before it continues with that by itself."""
 SAFE_GRAPHICS = "nomodeset earlycon=efifb ignore_loglevel efi=debug"
 COMPATIBILITY = f"{SAFE_GRAPHICS} intel_iommu=off amd_iommu=off pcie_aspm=off processor.max_cstate=1"
 # Memtest86+ otherwise picks the smallest screen mode, which some laptop screens cannot show.
@@ -27,7 +39,8 @@ def render_autoexec(base: str) -> str:
     return f"""#!ipxe
 isset ${{netX/ip}} || dhcp || goto failed
 set base {base}
-chain --autofree ${{base}}/menu.ipxe && exit 1 || goto failed
+iseq ${{platform}} efi && hardware --timeout 3000 ${{base}}/from/${{netX/mac:hexhyp}}/hardware ||
+chain --autofree ${{base}}/from/${{netX/mac:hexhyp}}/menu.ipxe && exit 1 || goto failed
 :failed
 echo Could not load the menu from {base}
 shell
@@ -36,6 +49,8 @@ shell
 
 def _facts(system: System, settings: Settings) -> list[tuple[str, str]]:
     source = f"This network, {format_size(system.size_mb)}" if system.is_downloaded else "Internet"
+    if system.is_bundled:
+        source = "This network"
     facts = [("Loads from", f"{source}, internet" if system.is_downloaded and system.needs_internet else source)]
     if system.memory_gb:
         facts.append(("Memory", f"{system.memory_gb} GB or more"))
@@ -51,7 +66,15 @@ def _facts(system: System, settings: Settings) -> list[tuple[str, str]]:
 
 def _item(key: int, name: str, label: str, description: str, facts: list[tuple[str, str]]) -> str:
     text = "".join(f"${{f}}{fact}${{v}}{value}" for fact, value in facts)
-    return f"item --key {key} {name} {label}${{t}}{description}{text}"
+    # iPXE reads two digits as the code of a control key: 10 would be Enter.
+    shortcut = f"--key {key} " if key <= 9 else ""
+    return f"item {shortcut}{name} {label}${{t}}{description}{text}"
+
+
+def _pictures(systems: Sequence[System]) -> list[str]:
+    """Where the graphical menu finds a picture for its panel. Any other iPXE ignores these settings."""
+    return [f"set picture.{system.item} ${{base}}/pictures/{system.id}.png" for system in systems
+            if (PICTURES / f"{system.id}.png").is_file()]
 
 
 def _page(name: str, items: list[str]) -> list[str]:
@@ -59,7 +82,7 @@ def _page(name: str, items: list[str]) -> list[str]:
     return [f":tab_{page}", f"set page {page}", f":{page}", f"menu {name}", *items, "goto show", ""]
 
 
-def _start_linux(label: str, name: str, kernel: str, initrd: str, args: str) -> list[str]:
+def _start_linux(label: str, name: str, kernel: str, initrd: str, args: str, shim: str = "") -> list[str]:
     return [
         f":{label}",
         f"set name {name}",
@@ -67,6 +90,7 @@ def _start_linux(label: str, name: str, kernel: str, initrd: str, args: str) -> 
         f"set initrd {initrd}" if initrd else "clear initrd",
         "clear elsewhere" if kernel.startswith("${files}") else "set elsewhere yes",
         f"set args {args}" if args else "clear args",
+        f"set shim {shim}" if shim else "clear shim",
         "goto start_linux",
         "",
     ]
@@ -105,14 +129,33 @@ goto hand_over
 """
 
 
-def _start(system: System) -> list[str]:
+# The network adapter stays open, unlike in :hand_over, because the menu comes back after the app.
+APP = """:{label}
+iseq ${{platform}} efi || goto needs_uefi
+imgfree
+console ||
+echo Loading {name}
+set own ${{base}}/from/${{netX/mac:hexhyp}}
+{fetch}chain ${{own}}/apps/{id}.efi || goto failed
+imgfree
+goto theme
+"""
+
+
+def _start_app(system: System, files: Sequence[GameFile]) -> list[str]:
+    fetch = "".join(f"imgfetch --name {file.name} ${{own}}/{file.url} || goto failed\n" for file in files)
+    return APP.format(label=system.item, name=system.label, id=system.id, fetch=fetch).splitlines() + [""]
+
+
+def _start(system: System, uses_shims: bool) -> list[str]:
     if system.kind is Kind.NETBOOT_XYZ:
         return NETBOOT_XYZ.format(label=system.item).splitlines() + [""]
     if system.kind is Kind.WINDOWS:
         return WINDOWS.format(label=system.item, name=system.label).splitlines() + [""]
     if system.kind is Kind.MEMTEST:
         return _start_memtest(system.item, "Memtest86+", MEMTEST_ARGS)
-    return _start_linux(system.item, system.label, system.kernel, system.initrd, system.args)
+    shim = secure_boot_start(system).shim if uses_shims else ""
+    return _start_linux(system.item, system.label, system.kernel, system.initrd, system.args, shim)
 
 
 def _custom_name(index: int) -> str:
@@ -152,23 +195,106 @@ def _freeze_page(offered: list[System]) -> tuple[list[str], list[str]]:
     return items, starts
 
 
-def _start_page(settings: Settings, offered: list[System], pages: list[str]) -> list[str]:
+def _image_name(image: Image) -> str:
+    return f"desktop_image-{image.id}"
+
+
+def _image_item(key: int, image: Image, mac: str) -> str:
+    if image.editor == mac:
+        return _item(key, _image_name(image), image.name,
+                     "This computer changes the image. Everything is kept until somebody saves it on the dashboard "
+                     "or throws it away.", [("Loads from", "This network")])
+    return _item(key, _image_name(image), image.name,
+                 "Windows from this network. It starts fresh every time, and this computer's own disk is left alone.",
+                 [("Loads from", "This network"), ("Files", "Gone at the next start")])
+
+
+# The server answers with a script of its own, because each start gets new disks.
+IMAGE = """:{label}
+iseq ${{platform}} efi || goto needs_uefi
+console ||
+imgfree
+echo Loading {name}
+chain --autofree ${{base}}/from/${{netX/mac:hexhyp}}/images/{id}/start.ipxe || goto failed
+goto failed
+"""
+
+
+def _start_image(image: Image) -> list[str]:
+    return IMAGE.format(label=_image_name(image), name=image.name, id=image.id).splitlines() + [""]
+
+
+def render_image_start(computer: str, server: str, port: int, target: str, is_preparation: bool, image_id: str) -> str:
+    """Start Windows from its network disk, or Microsoft's setup system with that disk attached."""
+    disk = f"iscsi:{server}::{port}:0:{target}"
+    # Windows takes the names and the address of the disk over from iPXE.
+    start = f"""#!ipxe
+set initiator-iqn {target.partition(":")[0]}:{computer}
+"""
+    if not is_preparation:
+        return f"{start}sanboot --drive 0x80 {disk} || exit 1\n"
+    copies = "\n".join(f"initrd --name {name} ${{own}}/{name} {name} || exit 1" for name in FILES)
+    # The adapter has to stay open here, unlike in :hand_over, because the disk stays attached.
+    return f"""{start}sanhook --drive 0x80 {disk} || exit 1
+set own ${{base}}/from/${{netX/mac:hexhyp}}/images/{image_id}
+kernel ${{files}}/windows/wimboot || exit 1
+initrd --name bootdeck.cmd ${{own}}/bootdeck.cmd bootdeck.cmd || exit 1
+initrd --name winpeshl.ini ${{own}}/winpeshl.ini winpeshl.ini || exit 1
+{copies}
+initrd --name BCD ${{files}}/windows/media/boot/bcd BCD || exit 1
+initrd --name boot.sdi ${{files}}/windows/media/boot/boot.sdi boot.sdi || exit 1
+initrd --name boot.wim ${{files}}/windows/media/sources/boot.wim boot.wim || exit 1
+boot || exit 1
+"""
+
+
+def render_refusal(reason: str) -> str:
+    return f"#!ipxe\necho {reason}\nexit 1\n"
+
+
+def _start_page(settings: Settings, offered: list[System], images: list[Image], pages: list[str], mac: str,
+                once: OneTimeStart | None, plan: Plan | None) -> list[str]:
+    """What the menu opens with: a one-time start, an automatic install, a changed image, or the usual choice."""
+    if plan:
+        return [f"set page {autoinstall.MENU_PAGE.lower()}", f"set default {plan.item_name}",
+                f"set timeout {autoinstall.COUNTDOWN_S * 1000}"]
+    for image in images:
+        if image.editor == mac and not once:
+            return [f"set page {DESKTOPS_PAGE.lower()}", f"set default {_image_name(image)}",
+                    f"set timeout {CHANGE_COUNTDOWN_S * 1000}"]
+    autostart, wait_s = (once.target.autostart, once.countdown_s) if once else (settings.autostart, settings.autostart_s)
     page, default = pages[0].lower(), "none"
-    if settings.autostart == START_FROM_DISK:
+    for image in images:
+        if autostart == f"{IMAGE_PREFIX}{image.id}":
+            page, default = DESKTOPS_PAGE.lower(), _image_name(image)
+    if autostart == START_FROM_DISK:
         page, default = "power", "disk_start"
     for system in offered:
-        if system.id == settings.autostart:
+        if system.id == autostart:
             page, default = system.section.value.lower(), system.item
-    timeout_ms = 0 if default == "none" else settings.autostart_s * 1000
+    timeout_ms = 0 if default == "none" else wait_s * 1000
     return [f"set page {page}", f"set default {default}", f"set timeout {timeout_ms}"]
 
 
-def render_menu(settings: Settings, ready: Collection[str]) -> str:
-    """The menu, with the chosen systems whose files are on this server."""
+def render_menu(settings: Settings, ready: Collection[str], images: Sequence[Image] = (), mac: str = "",
+                game_files: Mapping[str, Sequence[GameFile]] = MappingProxyType({}),
+                once: OneTimeStart | None = None, plan: Plan | None = None, uses_shims: bool = False) -> str:
+    """The menu for one computer, with the images and the chosen systems whose files are on this server.
+
+    `once` is a one-time start from the dashboard, and `plan` an automatic install, which gets a page of its own.
+    `uses_shims` says that computers with Secure Boot on may get here.
+    """
+    images = [image for image in images if image.versions or image.editor == mac]
     offered = [s for s in SYSTEMS if s.id in settings.systems and (not s.is_downloaded or s.id in ready)]
     freeze_items, freeze_starts = _freeze_page(offered)
     sections: list[str] = []
     pages: list[str] = []
+    if plan:
+        sections += _page(autoinstall.MENU_PAGE, [_item(1, plan.item_name, plan.label, plan.description, plan.facts)])
+        pages.append(autoinstall.MENU_PAGE)
+    if images:
+        sections += _page(DESKTOPS_PAGE, [_image_item(key, image, mac) for key, image in enumerate(images, 1)])
+        pages.append(DESKTOPS_PAGE)
     for section in Section:
         items = [
             _item(key, system.item, system.label, system.description, _facts(system, settings))
@@ -185,12 +311,17 @@ def render_menu(settings: Settings, ready: Collection[str]) -> str:
         pages.append(CUSTOM_PAGE)
     pages = pages or ["Power"]
 
-    starts = [line for system in offered for line in _start(system)] + freeze_starts
+    starts = _start_linux(plan.item_name, plan.label, plan.kernel, plan.initrd, plan.kernel_args()) if plan else []
+    starts += [line for image in images for line in _start_image(image)]
+    for system in offered:
+        starts += _start_app(system, game_files.get(system.id, ())) if system.kind is Kind.APP \
+            else _start(system, uses_shims)
+    starts += freeze_starts
     for index, custom in enumerate(settings.custom, 1):
         starts += _start_linux(_custom_name(index), custom.label, custom.kernel, custom.initrd, custom.args)
 
     parts = {
-        "@start": _start_page(settings, offered, pages),
+        "@start": _pictures(offered) + _start_page(settings, offered, images, pages, mac, once, plan),
         "@sections": sections,
         "@tabs": [f"item tab_{page.lower()} {page}" for page in pages if page != "Power"],
         "@freeze": freeze_items,

@@ -17,10 +17,10 @@ from . import fileshare
 from .catalog import BY_ID, Kind
 
 MAX_COMPUTERS = 50
-STUCK_AFTER_S = {"asked": 25, "boot_file": 45, "loading": 150}
+STUCK_AFTER_S = {"asked": 25, "boot_file": 45, "loading": 150, "image": 300}
 
 PXE_REQUEST = re.compile(r"PXE\(\S+\) (?:\S+ )?([0-9a-f]{2}(?::[0-9a-f]{2}){5}) proxy")
-FILE_SENT = re.compile(r"sent \S*/(snponly\.efi|undionly\.kpxe) to (\S+)")
+FILE_SENT = re.compile(r"sent \S*/(snponly(?:-shim)?\.efi|undionly\.kpxe) to (\S+)")
 
 
 WINDOWS = BY_ID["windows"].label
@@ -50,6 +50,7 @@ class Computer:
     memory: str = ""
     firmware: str = ""
     system: str = ""
+    uses_image: bool = False
 
     def hint(self, now: float) -> str | None:
         """What to try, once it has waited longer than a healthy start takes."""
@@ -58,8 +59,12 @@ class Computer:
             return ("It asked to start but never fetched the boot file. A firewall on this server may block "
                     "UDP ports 67, 69 and 4011.")
         if self.stage is Stage.BOOT_FILE and waited_s > STUCK_AFTER_S["boot_file"]:
-            return ("It has the boot file but never opened the menu. Turn off Secure Boot in its BIOS settings. "
+            return ("It has the boot file but never opened the menu. Turn off Secure Boot in its BIOS settings, or "
+                    "with BootDeck's Secure Boot option on, allow Microsoft's \"3rd Party UEFI CA\" there. "
                     "If that is done, check that this server's firewall allows TCP connections.")
+        if self.stage is Stage.LOADING and self.uses_image and waited_s > STUCK_AFTER_S["image"]:
+            return ("Windows has not found its disk on this server. If this computer has another network adapter than "
+                    "the one that made the image, add it with \"Add another kind of computer\" under Desktops.")
         if self.stage is Stage.LOADING and self.system == WINDOWS and waited_s > STUCK_AFTER_S["loading"]:
             return ("The Windows setup has not reached this server's files. Look at the computer's screen, and check "
                     f"that this server's firewall allows TCP port {fileshare.PORT}.")
@@ -81,6 +86,7 @@ class Computers:
     def _step(self, mac: str, stage: Stage) -> Computer:
         computer = self._by_mac.pop(mac, None) or Computer(mac, stage, 0, 0)
         computer.stage, computer.changed_at, computer.seen_at = stage, self._clock(), time.time()
+        computer.uses_image = False
         self._by_mac[mac] = computer  # Moves it to the end: most recent last.
         while len(self._by_mac) > MAX_COMPUTERS:
             del self._by_mac[next(iter(self._by_mac))]
@@ -119,6 +125,8 @@ class Computers:
                 stage = Stage.STARTED
             elif known and known.stage >= Stage.STARTED and known.system == system.label:
                 return  # Later files of a system that already runs.
+            elif known and known.stage is Stage.LOADING and known.uses_image:
+                return  # Microsoft's setup system, which prepares the image.
             else:
                 stage = Stage.LOADING
             computer = self._step(mac, stage)
@@ -129,6 +137,19 @@ class Computers:
         with self._lock:
             computer = self._step(mac, Stage.STARTED)
             computer.address, computer.system = address, name[:80]
+
+    def start_image(self, mac: str, address: str, name: str) -> None:
+        """The menu starts Windows from a network disk."""
+        with self._lock:
+            computer = self._step(mac, Stage.LOADING)
+            computer.address, computer.system, computer.uses_image = address, name, True
+
+    def image_started(self, mac: str) -> None:
+        """Windows took over the network disk from the menu."""
+        with self._lock:
+            known = self._by_mac.get(mac)
+            if known and known.stage is Stage.LOADING:
+                self._step(mac, Stage.STARTED)
 
     def connect_windows(self, address: str) -> None:
         """The Windows setup opened the file share. It may use another address than the menu did."""

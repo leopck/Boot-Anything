@@ -21,6 +21,7 @@ from .network import Interface
 
 log = logging.getLogger(__name__)
 
+UEFI_FILE = "snponly.efi"
 STOP_TIMEOUT_S = 5
 LOG_LINES = 300
 KNOWN_ERRORS = {
@@ -38,7 +39,8 @@ def find_dnsmasq() -> str | None:
     return shutil.which("dnsmasq", path=folders)
 
 
-def render_config(interface: Interface, tftp_folder: Path, pid_file: Path) -> str:
+def render_config(interface: Interface, tftp_folder: Path, pid_file: Path, uefi_file: str) -> str:
+    """`uefi_file` is the first file for UEFI computers, below the TFTP folder."""
     # The first iPXE to run identifies itself with option 175, and then only needs the script.
     return f"""port=0
 interface={interface.name}
@@ -50,8 +52,8 @@ tftp-root={tftp_folder}
 pid-file={pid_file}
 dhcp-match=set:ipxe,175
 pxe-service=tag:!ipxe,x86PC,"BootDeck",undionly.kpxe
-pxe-service=tag:!ipxe,x86-64_EFI,"BootDeck",snponly.efi
-pxe-service=tag:!ipxe,BC_EFI,"BootDeck",snponly.efi
+pxe-service=tag:!ipxe,x86-64_EFI,"BootDeck",{uefi_file}
+pxe-service=tag:!ipxe,BC_EFI,"BootDeck",{uefi_file}
 pxe-service=tag:ipxe,x86PC,"BootDeck",autoexec.ipxe
 pxe-service=tag:ipxe,x86-64_EFI,"BootDeck",autoexec.ipxe
 pxe-service=tag:ipxe,BC_EFI,"BootDeck",autoexec.ipxe
@@ -90,11 +92,11 @@ class Dnsmasq:
                 return explanation
         return f"dnsmasq stopped: {self.lines[-1] if self.lines else 'no details'}"
 
-    def start(self, interface: Interface) -> None:
+    def start(self, interface: Interface, uefi_file: str = UEFI_FILE) -> None:
         self.stop()
         self.lines.clear()
         self._pid_file.unlink(missing_ok=True)
-        self._config.write_text(render_config(interface, self._tftp_folder, self._pid_file))
+        self._config.write_text(render_config(interface, self._tftp_folder, self._pid_file, uefi_file))
         program = find_dnsmasq()
         if program is None:
             raise FileNotFoundError("dnsmasq is not installed on this server.")

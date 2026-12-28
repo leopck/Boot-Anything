@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck start.sh ipxe/build.sh tests/boot.sh
-      - run: node --check bootdeck/web/app.js
+      - run: shellcheck start.sh ipxe/build.sh apps/build.sh tests/boot.sh linux/rootfs/bin/bootdeck-wifi linux/rootfs/bin/bootdeck-test-ap
+      - run: for file in bootdeck/web/*.js; do cp "$file" "$RUNNER_TEMP/check.mjs"; node --check "$RUNNER_TEMP/check.mjs"; done
 
   boot:
     name: Start a virtual PC
@@ -46,6 +46,15 @@ jobs:
       - run: sudo env OUTPUT=/tmp/bootdeck-boot-bios FIRMWARE=bios tests/boot.sh memtest started
       - if: failure()
         run: sudo tail -n 60 /tmp/bootdeck-boot*/*.log
+
+  tools:
+    name: Tests that need a compiler
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y openssl python3-pil
+      - run: python3 -W error -m unittest discover tests
+      - run: apps/build.sh
 
   ipxe:
     name: Build iPXE

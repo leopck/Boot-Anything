@@ -19,6 +19,7 @@ class Section(enum.Enum):
     RUN = "Run"
     INSTALL = "Install"
     REPAIR = "Repair"
+    GAMES = "Games"
 
 
 class Kind(enum.Enum):
@@ -26,6 +27,8 @@ class Kind(enum.Enum):
     MEMTEST = "memtest"
     NETBOOT_XYZ = "netboot.xyz"
     WINDOWS = "windows"
+    APP = "app"
+    """A program of BootDeck's own that needs no operating system: boot/apps/ID.efi."""
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,11 @@ class System:
     @property
     def is_downloaded(self) -> bool:
         return self.size_mb > 0
+
+    @property
+    def is_bundled(self) -> bool:
+        """It comes with BootDeck and needs nothing else."""
+        return self.kind is Kind.APP and not self.is_downloaded
 
     @property
     def item(self) -> str:
@@ -187,6 +195,29 @@ SYSTEMS: tuple[System, ...] = (
         **_local("ubuntu-older"),
         args=f"{UBUNTU_ARGS % 'ubuntu-older'} nomodeset earlycon=efifb ignore_loglevel",
         size_mb=380, memory_gb=4, first_file="squashfs",
+    ),
+    System(
+        "doom", Section.GAMES, "gamepad", "Doom",
+        "The classic shooter with the free levels of Freedoom. Arrows to walk, Ctrl to fire, Space to open "
+        "doors, Esc for the menu.",
+        kind=Kind.APP, size_mb=29,
+    ),
+    System(
+        "gameboy", Section.GAMES, "handheld", "Game Boy",
+        "Three free games, and any that you add. Arrows to move, X and Z for A and B, Enter for Start, Esc to "
+        "leave.",
+        kind=Kind.APP, size_mb=1,
+    ),
+    System(
+        "racing", Section.GAMES, "car", "Sundown Rally",
+        "Race three rivals by the sea, through a desert at sundown and in a city at night. Left and Right steer, "
+        "Up boosts, Esc leaves.",
+        kind=Kind.APP, recommended=True,
+    ),
+    System(
+        "tycoon", Section.GAMES, "cafe", "LAN Lounge",
+        "Run a cyber cafe, and grow from a back room to the Grand hall within 60 days. It explains itself.",
+        kind=Kind.APP, recommended=True,
     ),
 )
 

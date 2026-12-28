@@ -1,16 +1,27 @@
 # BootDeck
 
-**Start any PC on your network without a USB stick.** Pick a system on the PC's screen: Windows 11 setup, a live Linux, a Linux installer or a repair tool. You choose what is on offer in a short web setup, and your router stays as it is.
+**Start any PC on your network without a USB stick.** Pick what you need on the PC's screen: a live Linux, an installer, a repair tool, a Windows 11 that lives on your server, or a quick game. You choose what is on offer in a short web setup, and your router stays as it is.
 
-![BootDeck's boot menu on a PC, with sections for running, installing and repairing](docs/images/menu.png)
+![BootDeck's boot menu on a PC, showing the games section](docs/images/menu.png)
 
-- **Set up in four steps.** Choose the network, the systems and a password, then press Start.
-- **Works next to your router.** The router keeps giving out addresses, and nothing on it has to change.
-- **A menu people can read.** Clear sections, a description of each system, and the PC's own details, for UEFI and older BIOS computers.
-- **Shows where a PC is stuck.** The dashboard follows each computer as it starts, and says what to try when one stops.
-- **Installs Windows 11 too.** Bring Microsoft's ISO, and BootDeck starts the setup from it, with extra drivers if a computer needs them.
-- **Checked downloads.** Every Linux system and tool stored on your server comes from its own project and must match the published checksum. Windows comes straight from Microsoft.
-- **Stays on your network.** If the server moves to another network, BootDeck stops and asks first.
+**Start and repair**
+- **Set up in four steps,** next to your router. Nothing on the router has to change.
+- **See where a PC is stuck.** The dashboard follows each computer as it starts, and says what to try when one stops.
+- **Know the hardware.** Memory modules, disks and serial numbers show up at every start, with a warning when something is missing.
+- **Rescue from your chair.** Choose what a PC starts next, once, and wake it over the network.
+
+**Install**
+- **Linux and Windows 11.** Bring Microsoft's ISO, and BootDeck starts the setup from it, with extra drivers if a computer needs them.
+- **By itself, if you like.** Rules by model or serial number install Ubuntu, Debian or Fedora on empty PCs.
+
+**Run without disks**
+- **[Windows desktops from your server](docs/desktops.md).** Many PCs start one Windows, fresh every time, with a shared disk for games, as in a cyber cafe.
+
+**Almost any way in**
+- **No network boot?** Start from a [USB stick or the PC's own disk](docs/usb-and-internet.md).
+- **No cable?** A small Linux on a stick [joins your Wi-Fi](docs/wifi.md).
+- **Not at home?** Open the menu [over the internet](docs/usb-and-internet.md), with a link per place.
+- **Secure Boot on?** Use [iPXE's officially signed files](docs/secure-boot.md), or a key of your own.
 
 ## Quick start
 
@@ -38,7 +49,7 @@ brew install dnsmasq
 # Debian or Ubuntu
 sudo apt install python3 dnsmasq-base libarchive-tools
 
-# Only for Windows 11. macOS:
+# Only for Windows 11 and desktops. macOS:
 brew install samba
 # Debian or Ubuntu
 sudo apt install samba 7zip
@@ -62,8 +73,8 @@ You can change everything later under **Settings**. Computers that are already r
 
 ## Start a computer
 
-1. **Connect a network cable** to the same router. PCs cannot start over Wi-Fi this way.
-2. **Turn off Secure Boot** in the BIOS settings, and turn on network boot, also called PXE. BootDeck's iPXE is not signed by Microsoft, so Secure Boot blocks it.
+1. **Connect a network cable** to the same router. Without one, see [Wi-Fi](docs/wifi.md).
+2. **Turn off Secure Boot** in the BIOS settings, and turn on network boot, also called PXE. To leave Secure Boot on, see [Secure Boot](docs/secure-boot.md).
 3. **Open the boot menu** while the computer turns on, often with F12, and choose the network entry for **IPv4**.
 
 The dashboard shows the computer as soon as it asks to start:
@@ -74,13 +85,19 @@ The dashboard shows the computer as soon as it asks to start:
 
 | Section | Systems | Loads from |
 |---|---|---|
+| **Desktops** | [Your own Windows 11](docs/desktops.md), shared by many PCs | Your server |
 | **Run** | Ubuntu 26.04, Debian desktop, Alpine Linux | Your server |
 | **Repair** | Memtest86+, SystemRescue, GParted, Clonezilla, Ubuntu 24.04 | Your server |
 | **Install** | Ubuntu Server, Debian, Fedora, Arch Linux, openSUSE, and many more through [netboot.xyz](https://netboot.xyz) | The internet; Arch starts from your server |
 | **Install** | [Windows 11](docs/windows.md), from Microsoft's ISO | Your server |
+| **Games** | Sundown Rally, LAN Lounge, Doom with Freedoom's levels, and a Game Boy with free games | Your server; they need [no operating system](docs/apps.md) |
 | **Your own** | Any Linux with a kernel and an initrd on a web server | Wherever you keep it |
 
 Systems under **Run** and **Repair** work in memory and install nothing. Repair tools can still change disks when you tell them to, and installers can erase them.
+
+| Sundown Rally | LAN Lounge |
+|---|---|
+| ![A race through a desert at sundown](docs/images/racing.png) | ![A cyber cafe full of customers](docs/images/tycoon.png) |
 
 ## When a computer does not start
 
@@ -91,18 +108,38 @@ Systems under **Run** and **Repair** work in memory and install nothing. Repair 
 | `Blocked by the current security policy` | Turn off Secure Boot |
 | A system loads, then the screen stays black or frozen | In the boot menu, open **Repair**, then **If a system freezes** |
 
-More in [Troubleshooting](docs/troubleshooting.md) and [Install Windows 11](docs/windows.md).
+More in [Troubleshooting](docs/troubleshooting.md).
+
+## Guides
+
+| I want to | Guide |
+|---|---|
+| Install Windows 11 from the network | [Windows](docs/windows.md) |
+| Run a room of PCs from one Windows | [Desktops](docs/desktops.md) |
+| Check hardware, wake PCs, install automatically | [Many computers](docs/fleet.md) |
+| Start from a stick, a disk or the internet | [USB and internet](docs/usb-and-internet.md) |
+| Start over Wi-Fi | [Wi-Fi](docs/wifi.md) |
+| Keep Secure Boot on | [Secure Boot](docs/secure-boot.md) |
+| Play, or add my own games | [Games](docs/apps.md) |
+
+> [!NOTE]
+> Desktops, Wi-Fi, Secure Boot, internet links, automatic installs and the games are new. They were tested with virtual PCs, not yet on many real ones. [Tell me](https://github.com/leopck/bootdeck/issues) how they work on yours.
 
 ## Security
 
 - **The setup link gives full control.** Keep it private. Everything on the website needs it.
 - **The files for booting computers are open to your whole network,** because a computer that is starting cannot sign in. They include the Ubuntu password you chose, so use one you use nowhere else.
-- **Windows files are shared read-only** on TCP port 4450, only while Windows is in the menu.
+- **Windows setup files are shared** on TCP port 4450, only while Windows is in the menu or an image is being prepared. The share also takes short reports from the setup, so someone on your network could write to that folder.
+- **Desktops use TCP port 3260,** without encryption. A PC gets its disks only when it asks from its own network address.
+- **Serial numbers** of your PCs travel over your network at every start.
+- **Internet links** open only what a distant PC needs, never the website or the files above. Whoever has a link sees the Ubuntu password.
 - **Anyone on the network can start a PC with it.** Use BootDeck on a network you trust, and ask before you use it at work.
 
 ## Good to know
 
 - Computers need an Intel or AMD 64-bit processor. The server can also be a Raspberry Pi or another 64-bit Arm machine.
+- Every Linux system and tool stored on your server comes from its own project and must match the published checksum. Windows comes straight from Microsoft.
+- If the server moves to another network, BootDeck stops and asks first.
 - The menu closes the network adapter before a system starts. Without that, a Lenovo laptop with a USB network adapter froze every time.
 - Settings and systems are in the `data` folder. Back it up, or delete it to start over.
 - To update BootDeck, run `git pull`, then `docker compose up -d --build` or `./start.sh`.
@@ -120,9 +157,11 @@ BootDeck is Python without extra packages, plain JavaScript, and a patch that gi
 ```bash
 python3 -m unittest discover tests   # fast tests
 docker build -t bootdeck . && sudo tests/boot.sh   # starts a virtual PC through the image, on Linux
-ipxe/build.sh   # rebuilds the boot menu's iPXE
+ipxe/build.sh    # rebuilds the boot menu's iPXE
+apps/build.sh    # rebuilds the games
+linux/build.py   # builds the Linux for Wi-Fi
 ```
 
 ## License
 
-[GPL-2.0-or-later](LICENSE), like iPXE. The [Figtree](ipxe/fonts/Figtree-OFL.txt) and [JetBrains Mono](ipxe/fonts/JetBrainsMono-OFL.txt) fonts use the SIL Open Font License. Logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. BootDeck is not affiliated with the projects it starts.
+[GPL-2.0-or-later](LICENSE), like iPXE. [Doom](apps/README.md) and the Game Boy build on other projects with licenses of their own. The [Figtree](ipxe/fonts/Figtree-OFL.txt) and [JetBrains Mono](ipxe/fonts/JetBrainsMono-OFL.txt) fonts use the SIL Open Font License. Logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. BootDeck is not affiliated with the projects it starts.

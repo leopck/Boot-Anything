@@ -58,8 +58,8 @@ class RemoteFile:
 class Release:
     """The current version of a system, and where its files are.
 
-    `files` maps a file kept on this server to a path inside `archive`, or, without an archive,
-    to a file to download as it is.
+    `files` maps a file kept on this server to a path inside `archive`, or to a file to download as
+    it is.
     """
 
     version: str
@@ -184,6 +184,29 @@ def _memtest() -> Release:
                    RemoteFile(f"{site}{path}", find_checksum(_read(f"{site}{folder}/sha256sum.txt"), archive)))
 
 
+def _doom() -> Release:
+    # Freedoom publishes this checksum in a list of its own style next to the archive.
+    folder = "freedoom-0.13.0"
+    return Release("0.13.0", {
+        "freedoom1.wad": f"{folder}/freedoom1.wad", "freedoom-licence.txt": f"{folder}/COPYING.txt",
+    }, RemoteFile(f"https://github.com/freedoom/freedoom/releases/download/v0.13.0/{folder}.zip",
+                  "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"))
+
+
+def _gameboy() -> Release:
+    """Free games whose licences allow passing them on; docs/apps.md names their authors."""
+    return Release("2024.1", {
+        "Libbet_and_the_Magic_Floor.gb": RemoteFile(
+            "https://github.com/pinobatch/libbet/releases/download/v0.08/libbet.gb",
+            "3607412031c8287cf878299ce96e581e85b852dde703806343b95576fa3ff1a9"),
+        "Tobu_Tobu_Girl.gb": RemoteFile(
+            "https://raw.githubusercontent.com/gbdev/database/85f81ef3ab6f5a66ccf4ec2c6457b48026363ef0/entries/"
+            "tobutobugirl/tobu.gb", "5d3871cae77db2287807e8914fd21f76203e73aa3fec20955489d45cb4571d8f"),
+        "Shock_Lobster.gb": "shocklobster.gb",
+    }, RemoteFile("https://github.com/tbsp/shock-lobster/releases/download/3/Shock.Lobster.zip",
+                  "44bebcf26ca17a5dc37d9d576cb28c1fd8d3fcb2e11b150c29f6be394d4eed4e"))
+
+
 RELEASES: dict[str, Callable[[], Release]] = {
     "ubuntu": lambda: _ubuntu(UBUNTU_LTS),
     "ubuntu-older": lambda: _ubuntu(UBUNTU_OLDER),
@@ -194,6 +217,8 @@ RELEASES: dict[str, Callable[[], Release]] = {
     "systemrescue": _systemrescue,
     "gparted": _gparted,
     "clonezilla": _clonezilla,
+    "doom": _doom,
+    "gameboy": _gameboy,
 }
 
 
@@ -455,15 +480,16 @@ class Library:
             shutil.rmtree(contents / "media", ignore_errors=True)
             _unpack_windows(iso, contents / "media")
             fetch(WIMBOOT, contents / "wimboot", lambda _: None)
-        elif release.archive:
-            archive = incoming / release.archive.name
-            fetch_counted(release.archive, archive)
-            progress.state = State.CHECKING
-            unpack = _unpack_zip if archive.suffix == ".zip" else _unpack_with_tar
-            unpack(archive, release.files, contents)
         else:
-            for name, remote in release.files.items():
-                fetch_counted(remote, contents / name)
+            for name, source in release.files.items():
+                if isinstance(source, RemoteFile):
+                    fetch_counted(source, contents / name)
+            if release.archive:
+                archive = incoming / release.archive.name
+                fetch_counted(release.archive, archive)
+                progress.state = State.CHECKING
+                unpack = _unpack_zip if archive.suffix == ".zip" else _unpack_with_tar
+                unpack(archive, {n: s for n, s in release.files.items() if isinstance(s, str)}, contents)
         (contents / VERSION_FILE).write_text(release.version + "\n")
         self._replace(system_id, contents)
         shutil.rmtree(self._incoming / system_id)

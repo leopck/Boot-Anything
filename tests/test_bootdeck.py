@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from bootdeck import __main__ as command, app, catalog, downloads, fileshare, menu, network, settings
+from bootdeck import __main__ as command, app, catalog, downloads, fileshare, menu, network, settings, signedboot
 from bootdeck.computers import Computers
 from bootdeck.server import Server
 
@@ -45,8 +45,8 @@ class MenuTest(unittest.TestCase):
 
     def test_network_adapter_is_closed_before_the_system_starts(self):
         script = self.render(self.everything)
-        self.assertRegex(script, r"(?s):hand_over\n.*?\nifclose\n[^:]*\nboot ")
-        for name in ("start_linux", "start_memtest", "window_windows"):
+        self.assertRegex(script, r"(?s):hand_over\n.*?\|\| ifclose\n[^:]*\nboot ")
+        for name in ("start_shim", "start_memtest", "window_windows"):
             block = script.split(f"\n:{name}\n")[1].split("\n:")[0]
             self.assertTrue(block.rstrip().split("\n\n")[0].endswith("goto hand_over"))
 
@@ -66,6 +66,12 @@ class MenuTest(unittest.TestCase):
         script = self.render(settings.parse(values(autostart="memtest", autostart_s=20)))
         self.assertIn("set page repair\nset default chip_memtest\nset timeout 20000\n", script)
         self.assertIn("set timeout 0\n", self.render(settings.parse(values())).split(":theme")[0])
+
+    def test_kernels_get_a_shim_only_when_secure_boot_may_be_on(self):
+        chosen = settings.parse(values(secure_boot=True))
+        self.assertNotIn("set shim", self.render(chosen))
+        script = menu.render_menu(chosen, downloads.STORED, uses_shims=True)
+        self.assertIn("set shim ${base}/signed/ubuntu-shimx64.efi\ngoto start_linux", script)
 
     def test_password_appears_only_when_asked_for(self):
         self.assertIn("ubuntu / k7mpw3xd", self.render(settings.parse(values())))
@@ -189,11 +195,12 @@ class WindowsTest(unittest.TestCase):
 
     def test_setup_script_connects_to_this_server(self):
         with tempfile.TemporaryDirectory() as folder:
-            share = fileshare.FileShare(Path(folder, "samba"), Path(folder), Path(folder), lambda address: None)
+            share = fileshare.FileShare(Path(folder, "samba"), Path(folder), Path(folder), Path(folder), lambda address: None)
             share._address = "192.168.1.20"
             script = share.render("bootdeck.cmd")
             password = Path(folder, "samba", "password").read_text()
-        self.assertIn(rf"Z: \\192.168.1.20\windows /user:bootdeck {password} /persistent:no /TCPPORT:4450", script)
+        self.assertIn(rf"set account=/user:bootdeck {password} /persistent:no /TCPPORT:4450", script)
+        self.assertIn(r"set share=Z: \\192.168.1.20\windows %account%", script)
         self.assertNotRegex(script, r"[{}]|[^\r]\n")
         self.assertIsNone(share.render("password"))
 
@@ -327,27 +334,41 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(command.is_port_taken(self.server.server_port, ["127.0.0.1"]))
 
     def test_setup_makes_the_menu_available(self):
-        self.assertEqual(self.ask("GET", "/boot/menu.ipxe", signed_in=False)[0].status, 404)
+        self.assertEqual(self.ask("GET", f"/boot/from/{MAC.replace(':', '-')}/menu.ipxe", signed_in=False)[0].status, 404)
         response, content = self.ask("POST", "/api/settings", values(password="x"))
         self.assertEqual((response.status, json.loads(content)["field"]), (400, "password"))
         self.assertEqual(self.ask("POST", "/api/settings", values())[0].status, 200)
-        self.assertIn("menu Install", self.ask("GET", "/boot/menu.ipxe", signed_in=False)[1])
-        self.dnsmasq.start.assert_called_once_with(HOME)
+        self.assertIn("menu Install", self.ask("GET", f"/boot/from/{MAC.replace(':', '-')}/menu.ipxe", signed_in=False)[1])
+        self.dnsmasq.start.assert_called_once_with(HOME, "snponly.efi")
+
+    def test_hands_out_signed_files_once_they_are_here(self):
+        signed = self.bootdeck.signed_boot
+        with mock.patch.object(signedboot.secureboot, "fetch_signed_files") as fetch:
+            self.bootdeck.change_settings(values(secure_boot=True))
+            self.dnsmasq.start.assert_called_with(HOME, "snponly.efi")
+            signed._fetching.join()
+            fetch.assert_called()
+            signed.folder.mkdir(exist_ok=True)
+            for file in signedboot.secureboot.OFFICIAL_FILES:
+                (signed.folder / file.name).write_bytes(b"MZ")
+            self.bootdeck._check()
+        self.dnsmasq.start.assert_called_with(HOME, "signed/snponly-shim.efi")
+        self.assertIn("set base http://192.168.1.20:", (signed.folder / "autoexec.ipxe").read_text())
 
     def test_follows_a_new_address_but_stops_on_a_different_network(self):
         self.ask("POST", "/api/settings", values())
         moved = network.Interface("eth0", "Ethernet", "192.168.1.77", "255.255.255.0", "192.168.1.1")
         self.interface = moved
         self.bootdeck._check()
-        self.dnsmasq.start.assert_called_with(moved)
+        self.dnsmasq.start.assert_called_with(moved, "snponly.efi")
         self.assertIn("192.168.1.77", Path(self.folder.name, "tftp", "autoexec.ipxe").read_text())
 
         self.interface = OFFICE
         self.bootdeck._check()
         self.assertEqual(self.bootdeck.state()["service"]["state"], "wrong_network")
-        self.dnsmasq.start.assert_called_with(moved)
+        self.dnsmasq.start.assert_called_with(moved, "snponly.efi")
         self.ask("POST", "/api/network/accept", {})
-        self.dnsmasq.start.assert_called_with(OFFICE)
+        self.dnsmasq.start.assert_called_with(OFFICE, "snponly.efi")
 
 
 if __name__ == "__main__":

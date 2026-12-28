@@ -13,6 +13,8 @@ import platform
 import re
 import secrets
 import shutil
+import socket
+import string
 import subprocess
 import threading
 from collections.abc import Callable
@@ -25,17 +27,26 @@ log = logging.getLogger(__name__)
 PORT = 4450
 ACCOUNT = "bootdeck"
 STOP_TIMEOUT_S = 5
+ANSWER_TIMEOUT_S = 1
 SIGNED_IN = re.compile(r"Auth: \[SMB2.* status \[NT_STATUS_OK\] .*remote host \[ipv4:([\d.]+):")
 
-SETUP_SCRIPT = r"""@echo off
+
+class Script(string.Template):
+    """A batch file with @{name} where a value belongs, because $, % and { all mean something in one."""
+
+    delimiter = "@"
+
+
+CONNECT = r"""@@echo off
 title BootDeck
 echo.
-echo   Preparing the Windows setup. This takes a minute.
+echo   Connecting to BootDeck. This takes a minute.
 echo.
 wpeinit >nul
 wpeutil InitializeNetwork >nul
 wpeutil WaitForNetwork >nul
-set share=Z: \\{address}\windows /user:{account} {password} /persistent:no /TCPPORT:{port}
+set account=/user:@{account} @{password} /persistent:no /TCPPORT:@{port}
+set share=Z: \\@{address}\windows %account%
 set tries=0
 
 :connect
@@ -50,8 +61,8 @@ goto connect
 :failed
 echo.
 net use %share%
-echo   This computer cannot reach BootDeck at {address}.
-echo   Check the cable, and that the server's firewall allows TCP port {port}.
+echo   This computer cannot reach BootDeck at @{address}.
+echo   Check the cable, and that the server's firewall allows TCP port @{port}.
 echo   If no address is shown below, Windows has no driver for the network adapter.
 echo.
 ipconfig
@@ -59,12 +70,15 @@ cmd /k
 
 :connected
 set drivers=
-net use Y: \\{address}\drivers /user:{account} {password} /persistent:no /TCPPORT:{port} >nul 2>&1
+net use Y: \\@{address}\drivers %account% >nul 2>&1
 if exist Y:\ for /r Y:\ %%D in (*.inf) do (
   echo   Loading driver %%~nxD
   drvload "%%D"
   set drivers=/InstallDrivers Y:\
 )
+"""
+
+START_SETUP = r"""
 echo.
 echo   Starting the Windows setup.
 start /wait "" Z:\setup.exe %drivers%
@@ -96,18 +110,42 @@ def _unix_user() -> str:
 
 
 class FileShare:
-    """At most one running smbd, with a read-only share for Windows and one for drivers."""
+    """At most one running smbd, with Microsoft's setup files, drivers, and a place for short reports."""
 
-    def __init__(self, folder: Path, windows: Path, drivers: Path, on_connect: Callable[[str], None]) -> None:
+    def __init__(self, folder: Path, windows: Path, drivers: Path, reports: Path,
+                 on_connect: Callable[[str], None]) -> None:
         self._folder = folder
-        self._shares = {"windows": windows, "drivers": drivers}
+        self._shares = {"windows": windows, "drivers": drivers, "reports": reports}
         self._on_connect = on_connect
         self._process: subprocess.Popen[str] | None = None
         self._address = ""
+        self._is_open = False
 
     @property
     def is_running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    def check_firewall(self) -> str | None:
+        """What to do if the Mac's firewall blocks Samba, or None if it does not.
+
+        That firewall lets a connection in and then closes it at once, also one from the Mac itself.
+        Samba would wait for the first message.
+        """
+        if platform.system() != "Darwin" or not self.is_running or self._is_open:
+            return None
+        try:
+            with socket.create_connection((self._address, PORT), timeout=ANSWER_TIMEOUT_S) as client:
+                client.recv(1)
+        except socket.timeout:
+            self._is_open = True
+            return None
+        except ConnectionRefusedError:
+            return None  # It is still starting.
+        except OSError:
+            pass
+        return ("This Mac's firewall blocks Samba, so computers cannot read the Windows files. Under System Settings, "
+                "Network, Firewall, Options, set samba-dot-org-smbd to \"Allow incoming connections\". If your company "
+                "manages this Mac, ask them, or run BootDeck on a Linux computer.")
 
     def _password(self) -> str:
         path = self._folder / "password"
@@ -124,8 +162,10 @@ class FileShare:
         users = self._folder / "users"
         users.write_text(f"{_unix_user()} = {ACCOUNT}\n")
         shares = "".join(
-            f"[{name}]\npath = {path}\nread only = yes\nfollow symlinks = no\nacl allow execute always = yes\n"
+            f"[{name}]\npath = {path}\nread only = {'no' if name == 'reports' else 'yes'}\nfollow symlinks = no\n"
+            "acl allow execute always = yes\n"
             for name, path in self._shares.items())
+        self._shares["reports"].chmod(0o777)  # Samba writes there as an ordinary user.
         config = self._folder / "smb.conf"
         config.write_text(f"""[global]
 server role = standalone server
@@ -170,6 +210,7 @@ ncalrpc dir = {self._folder}/ncalrpc
             [server, "-s", str(config), "--foreground", "--no-process-group", "--debug-stdout"], start_new_session=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         self._address = interface.address
+        self._is_open = False
         threading.Thread(target=self._read, args=(self._process,), name="smbd-log", daemon=True).start()
         log.info("Windows files: shared on port %d", PORT)
 
@@ -185,11 +226,15 @@ ncalrpc dir = {self._folder}/ncalrpc
             self._process.wait(timeout=STOP_TIMEOUT_S)
             self._process = None
 
-    def render(self, name: str) -> str | None:
-        """A file that wimboot adds to the Windows setup, or None if there is no such file."""
+    def render(self, name: str, work: str = START_SETUP, **values: str) -> str | None:
+        """A file that wimboot adds to the Windows setup, or None if there is no such file.
+
+        `work` is what the script does once it is connected.
+        """
         if name == "winpeshl.ini":
             return SHELL_SETTINGS.replace("\n", "\r\n")
         if name == "bootdeck.cmd":
-            return SETUP_SCRIPT.format(
-                address=self._address, account=ACCOUNT, password=self._password(), port=PORT).replace("\n", "\r\n")
+            return Script(CONNECT + work).substitute(
+                address=self._address, account=ACCOUNT, password=self._password(), port=PORT,
+                **values).replace("\n", "\r\n")
         return None

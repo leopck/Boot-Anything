@@ -1,0 +1,33 @@
+{
+  "about": "Homebrew games that come with the Game Boy. platform/fetch_files.py downloads these and checks them. The underscores in the names become spaces in the game list.",
+  "files": [
+    {
+      "name": "Libbet_and_the_Magic_Floor.gb",
+      "title": "Libbet and the Magic Floor, by Damian Yerrick",
+      "version": "0.08",
+      "licence": "Zlib",
+      "source": "https://github.com/pinobatch/libbet",
+      "url": "https://github.com/pinobatch/libbet/releases/download/v0.08/libbet.gb",
+      "sha256": "3607412031c8287cf878299ce96e581e85b852dde703806343b95576fa3ff1a9"
+    },
+    {
+      "name": "Shock_Lobster.gb",
+      "title": "Shock Lobster, by Dave VanEe",
+      "version": "3",
+      "licence": "Zlib",
+      "source": "https://github.com/tbsp/shock-lobster",
+      "url": "https://github.com/tbsp/shock-lobster/releases/download/3/Shock.Lobster.zip",
+      "sha256": "44bebcf26ca17a5dc37d9d576cb28c1fd8d3fcb2e11b150c29f6be394d4eed4e",
+      "member": "shocklobster.gb"
+    },
+    {
+      "name": "Tobu_Tobu_Girl.gb",
+      "title": "Tobu Tobu Girl, by Tangram Games",
+      "version": "2017, as kept by the Homebrew Hub",
+      "licence": "MIT (code), CC-BY-4.0 (graphics and sound)",
+      "source": "https://github.com/SimonLarsen/tobutobugirl",
+      "url": "https://raw.githubusercontent.com/gbdev/database/85f81ef3ab6f5a66ccf4ec2c6457b48026363ef0/entries/tobutobugirl/tobu.gb",
+      "sha256": "5d3871cae77db2287807e8914fd21f76203e73aa3fec20955489d45cb4571d8f"
+    }
+  ]
+}

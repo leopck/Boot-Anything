@@ -1,0 +1,26 @@
+#!/bin/busybox sh
+# The first program of BootDeck's one-file Linux. It prepares the system and runs bootdeck-wifi on
+# the screen; if that ever ends, it offers a shell, so that a computer never just hangs.
+
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run
+mount -t devpts devpts /dev/pts
+# Downloads for the next system wait here, so it may use most of the memory.
+mount -t tmpfs -o size=90% tmpfs /run
+modprobe efivarfs 2>/dev/null && mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+echo 3 > /proc/sys/kernel/printk
+# The kernel loads some modules by itself, such as the one for raw network packets.
+echo /bin/modprobe > /proc/sys/kernel/modprobe
+[ -x /bin/bootdeck-test-ap ] && /bin/bootdeck-test-ap
+
+while true; do
+	setsid -c sh -c 'exec /bin/bootdeck-wifi </dev/tty1 >/dev/tty1 2>/run/bootdeck-wifi.log'
+	bdmenu --text
+	echo "BootDeck Wi-Fi stopped. Its log is in /run/bootdeck-wifi.log. Type exit to start it again."
+	setsid -c sh -c 'exec sh </dev/tty1 >/dev/tty1 2>&1'
+done

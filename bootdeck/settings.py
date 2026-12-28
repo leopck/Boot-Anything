@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from .catalog import BY_ID
 
 START_FROM_DISK = "disk"
+IMAGE_PREFIX = "image:"
 MAX_CUSTOM_SYSTEMS = 9
 """More rows than this do not fit on one page of the graphical menu."""
 MAX_AUTOSTART_S = 600
@@ -47,9 +48,11 @@ class Settings:
     show_password: bool = True
     ssh_keys: tuple[str, ...] = ()
     autostart: str | None = None
-    """A system id, START_FROM_DISK, or None to wait for a choice."""
+    """A system id, START_FROM_DISK, IMAGE_PREFIX and the id of an image, or None to wait for a choice."""
     autostart_s: int = 15
     custom: tuple[CustomSystem, ...] = ()
+    secure_boot: bool = False
+    """Start UEFI computers with iPXE's officially signed files, so that Secure Boot can stay on."""
 
 
 def _check_text(field: str, name: str, value: Any, limit: int, required: bool = True) -> str:
@@ -120,7 +123,8 @@ def parse(values: dict[str, Any]) -> Settings:
         _check_text("password", "a password that the boot menu can show", password, 64)
 
     autostart = values.get("autostart") or None
-    if autostart not in (None, START_FROM_DISK) and autostart not in chosen:
+    is_image = isinstance(autostart, str) and re.fullmatch(IMAGE_PREFIX + "[0-9a-f]+", autostart)
+    if autostart not in (None, START_FROM_DISK) and autostart not in chosen and not is_image:
         raise SettingsError("autostart", "Only a system that you chose can start by itself.")
     autostart_s = values.get("autostart_s", 15)
     if not isinstance(autostart_s, int) or not 3 <= autostart_s <= MAX_AUTOSTART_S:
@@ -136,6 +140,7 @@ def parse(values: dict[str, Any]) -> Settings:
         autostart=autostart,
         autostart_s=autostart_s,
         custom=custom,
+        secure_boot=bool(values.get("secure_boot", False)),
     )
 
 
