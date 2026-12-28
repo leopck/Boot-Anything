@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import signal
+import socket
 import sys
 import threading
 import webbrowser
@@ -31,10 +32,30 @@ def _parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def is_port_taken(port: int, addresses: list[str]) -> bool:
+    """Something already answers on this port.
+
+    macOS lets a second server start on a port that another one uses for a single address, and then
+    computers would silently reach the other one.
+    """
+    for address in addresses:
+        try:
+            socket.create_connection((address, port), timeout=1).close()
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def main() -> int:
     arguments = _parse_arguments()
     logging.basicConfig(
         level=logging.DEBUG if arguments.verbose else logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    addresses = [interface.address for interface in list_interfaces()]
+    if is_port_taken(arguments.port, ["127.0.0.1", *addresses]):
+        print(f"Another program already uses port {arguments.port}. Stop it, or choose another port with --port.",
+              file=sys.stderr)
+        return 1
     bootdeck = BootDeck(arguments.data.resolve(), arguments.port)
     try:
         server = Server(bootdeck)
@@ -47,9 +68,8 @@ def main() -> int:
         signal.signal(number, lambda *_: stopped.set())
     threading.Thread(target=server.serve_forever, name="web", daemon=True).start()
 
-    addresses = [interface.address for interface in list_interfaces()] or ["localhost"]
     print("\nOpen this link to set up BootDeck. Keep it private, because it gives full control:\n", flush=True)
-    for address in addresses:
+    for address in addresses or ["localhost"]:
         print(f"  http://{address}:{arguments.port}/?key={bootdeck.key}", flush=True)
     print("\nPress Ctrl-C to stop.\n", flush=True)
     if not arguments.no_browser and not IN_CONTAINER and sys.stdout.isatty():

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from bootdeck import app, catalog, downloads, menu, network, settings
+from bootdeck import __main__ as command, app, catalog, downloads, menu, network, settings
 from bootdeck.computers import Computers
 from bootdeck.server import Server
 
@@ -284,6 +284,12 @@ class ServerTest(unittest.TestCase):
         self.assertGreaterEqual(self.server.request_queue_size, 64)
         response, content = self.ask("GET", "/Figtree.ttf", signed_in=False)
         self.assertEqual((response.status, response.headers["Content-Type"]), (200, "font/ttf"))
+
+    def test_notices_another_server_on_the_same_port(self):
+        self.assertTrue(command.is_port_taken(self.server.server_port, ["127.0.0.1"]))
+        self.server.shutdown()
+        self.server.server_close()
+        self.assertFalse(command.is_port_taken(self.server.server_port, ["127.0.0.1"]))
 
     def test_setup_makes_the_menu_available(self):
         self.assertEqual(self.ask("GET", "/boot/menu.ipxe", signed_in=False)[0].status, 404)
