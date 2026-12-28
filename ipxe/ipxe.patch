@@ -1,0 +1,891 @@
+diff --git a/src/arch/x86/interface/pcbios/vesafb.c b/src/arch/x86/interface/pcbios/vesafb.c
+index 961160ff8..3dcd0b9b6 100644
+--- a/src/arch/x86/interface/pcbios/vesafb.c
++++ b/src/arch/x86/interface/pcbios/vesafb.c
+@@ -75,6 +75,9 @@ struct console_driver bios_console __attribute__ (( weak ));
+ /** Character height */
+ #define VESAFB_CHAR_HEIGHT 16
+ 
++/** Character width, including one blank column */
++#define VESAFB_CHAR_WIDTH 9
++
+ /** Font corresponding to selected character width and height */
+ #define VESAFB_FONT VBE_FONT_8x16
+ 
+@@ -140,10 +143,16 @@ static int vesafb_rc ( unsigned int status ) {
+  * Get character glyph
+  *
+  * @v character		Unicode character
+- * @ret glyph		Character glyph
++ * @v bold		Use the bold weight (the BIOS font has none)
++ * @ret glyph		Coverage of each pixel, valid until the next call
+  */
+-static const uint8_t * vesafb_glyph ( unsigned int character ) {
++static const uint8_t * vesafb_glyph ( unsigned int character,
++				      int bold __unused ) {
++	static uint8_t coverage[ VESAFB_CHAR_HEIGHT * VESAFB_CHAR_WIDTH ];
++	const uint8_t *bitmask;
+ 	unsigned int index;
++	unsigned int row;
++	unsigned int column;
+ 
+ 	/* Identify glyph */
+ 	if ( character < VESAFB_ASCII ) {
+@@ -154,8 +163,16 @@ static const uint8_t * vesafb_glyph ( unsigned int character ) {
+ 		index = VESAFB_UNKNOWN;
+ 	}
+ 
+-	/* Return glyph in BIOS font table */
+-	return &vesafb.glyphs[ index * VESAFB_CHAR_HEIGHT ];
++	/* Expand glyph from BIOS font table */
++	bitmask = &vesafb.glyphs[ index * VESAFB_CHAR_HEIGHT ];
++	for ( row = 0 ; row < VESAFB_CHAR_HEIGHT ; row++ ) {
++		for ( column = 0 ; column < 8 ; column++ ) {
++			coverage[ ( row * VESAFB_CHAR_WIDTH ) + column ] =
++				( ( bitmask[row] & ( 0x80 >> column ) ) ?
++				  255 : 0 );
++		}
++	}
++	return coverage;
+ }
+ 
+ /**
+@@ -191,6 +208,7 @@ static void vesafb_font ( void ) {
+ 	DBGC ( &vbe_buf, "VESAFB has font %04x at %04x:%04x\n",
+ 	       VESAFB_FONT, glyphs.segment, glyphs.offset );
+ 	vesafb.glyphs = real_to_virt ( glyphs.segment, glyphs.offset );
++	vesafb.font.width = VESAFB_CHAR_WIDTH;
+ 	vesafb.font.height = VESAFB_CHAR_HEIGHT;
+ 	vesafb.font.glyph = vesafb_glyph;
+ }
+diff --git a/src/core/fbcon.c b/src/core/fbcon.c
+index 5d95ab775..c1fc639f5 100644
+--- a/src/core/fbcon.c
++++ b/src/core/fbcon.c
+@@ -42,6 +42,9 @@ FILE_SECBOOT ( PERMITTED );
+ #include <ipxe/console.h>
+ #include <ipxe/fbcon.h>
+ 
++/** The frame buffer console in use, or NULL */
++struct fbcon *fbcon_active;
++
+ /**
+  * Calculate raw colour value
+  *
+@@ -49,7 +52,7 @@ FILE_SECBOOT ( PERMITTED );
+  * @v rgb		24-bit RGB value
+  * @ret raw		Raw colour
+  */
+-static uint32_t fbcon_colour ( struct fbcon *fbcon, uint32_t rgb ) {
++uint32_t fbcon_colour ( struct fbcon *fbcon, uint32_t rgb ) {
+ 	struct fbcon_colour_map *map = fbcon->map;
+ 	uint8_t red = ( rgb >> 16 );
+ 	uint8_t green = ( rgb >> 8 );
+@@ -138,11 +141,37 @@ static void fbcon_clear ( struct fbcon *fbcon, unsigned int ypos ) {
+ 			cell->foreground = fbcon->foreground;
+ 			cell->background = fbcon->background;
+ 			cell->character = ' ';
++			cell->bold = 0;
+ 			cell++;
+ 		}
+ 	}
+ }
+ 
++/**
++ * Mix text colour into the pixel behind it
++ *
++ * @v under		Raw colour of the pixel behind the text
++ * @v over		Raw text colour
++ * @v coverage		Share of the pixel covered by text, from 0 to 255
++ * @ret mixed		Raw mixed colour
++ *
++ * This treats raw colours as groups of eight bits, so it needs a frame
++ * buffer with eight bits per colour component.
++ */
++static uint32_t fbcon_mix ( uint32_t under, uint32_t over,
++			    unsigned int coverage ) {
++	uint32_t mixed = 0;
++	unsigned int shift;
++	unsigned int sum;
++
++	for ( shift = 0 ; shift < 32 ; shift += 8 ) {
++		sum = ( ( ( ( under >> shift ) & 0xff ) * ( 255 - coverage ) ) +
++			( ( ( over >> shift ) & 0xff ) * coverage ) + 127 );
++		mixed |= ( ( ( uint32_t ) ( sum / 255 ) ) << shift );
++	}
++	return mixed;
++}
++
+ /**
+  * Draw character at specified position
+  *
+@@ -159,12 +188,16 @@ static void fbcon_draw ( struct fbcon *fbcon, struct fbcon_text_cell *cell,
+ 	size_t skip_len;
+ 	unsigned int row;
+ 	unsigned int column;
+-	uint8_t bitmask;
++	unsigned int coverage;
+ 	int transparent;
+-	const void *src;
++	int smooth;
++	uint32_t raw;
+ 
+ 	/* Get font character */
+-	glyph = fbcon->font->glyph ( cell->character );
++	glyph = fbcon->font->glyph ( cell->character, cell->bold );
++
++	/* Smooth edges need eight bits per colour component */
++	smooth = fbcon_is_8bit ( fbcon->map );
+ 
+ 	/* Calculate pixel geometry */
+ 	offset = ( fbcon->indent +
+@@ -179,29 +212,29 @@ static void fbcon_draw ( struct fbcon *fbcon, struct fbcon_text_cell *cell,
+ 	/* Draw character rows */
+ 	for ( row = 0 ; row < fbcon->font->height ; row++ ) {
+ 
+-		/* Draw background picture, if applicable */
+-		if ( transparent ) {
+-			if ( fbcon->picture.start ) {
+-				memcpy ( ( fbcon->start + offset ),
++		/* Draw character row */
++		for ( column = 0 ; column < fbcon->font->width ;
++		      column++, offset += pixel_len ) {
++
++			/* Get the pixel behind the text */
++			raw = 0;
++			if ( ! transparent ) {
++				raw = cell->background;
++			} else if ( fbcon->picture.start ) {
++				memcpy ( &raw,
+ 					 ( fbcon->picture.start + offset ),
+-					 fbcon->character.len );
+-			} else {
+-				memset ( ( fbcon->start + offset ), 0,
+-					 fbcon->character.len );
++					 pixel_len );
+ 			}
+-		}
+ 
+-		/* Draw character row */
+-		for ( column = FBCON_CHAR_WIDTH, bitmask = glyph[row] ;
+-		      column ; column--, bitmask <<= 1, offset += pixel_len ) {
+-			if ( bitmask & 0x80 ) {
+-				src = &cell->foreground;
+-			} else if ( ! transparent ) {
+-				src = &cell->background;
+-			} else {
+-				continue;
++			/* Add the text */
++			coverage = *(glyph++);
++			if ( smooth ) {
++				raw = fbcon_mix ( raw, cell->foreground,
++						  coverage );
++			} else if ( coverage >= 128 ) {
++				raw = cell->foreground;
+ 			}
+-			memcpy ( ( fbcon->start + offset ), src, pixel_len );
++			memcpy ( ( fbcon->start + offset ), &raw, pixel_len );
+ 		}
+ 
+ 		/* Move to next row */
+@@ -242,6 +275,7 @@ static void fbcon_scroll ( struct fbcon *fbcon ) {
+ 	unsigned int character;
+ 	uint32_t foreground;
+ 	uint32_t background;
++	int bold;
+ 
+ 	/* Sanity check */
+ 	assert ( fbcon->ypos == fbcon->character.height );
+@@ -255,12 +289,15 @@ static void fbcon_scroll ( struct fbcon *fbcon ) {
+ 			character = old->character;
+ 			foreground = old->foreground;
+ 			background = old->background;
++			bold = old->bold;
+ 			if ( ( new->character != character ) ||
+ 			     ( new->foreground != foreground ) ||
+-			     ( new->background != background ) ) {
++			     ( new->background != background ) ||
++			     ( new->bold != bold ) ) {
+ 				new->character = character;
+ 				new->foreground = foreground;
+ 				new->background = background;
++				new->bold = bold;
+ 				fbcon_draw ( fbcon, new, xpos, ypos );
+ 			}
+ 			new++;
+@@ -294,6 +331,7 @@ static void fbcon_draw_cursor ( struct fbcon *fbcon, int show_cursor ) {
+ 			( ( fbcon->background == FBCON_TRANSPARENT ) ?
+ 			  0 : fbcon->background );
+ 		cursor.character = cell->character;
++		cursor.bold = cell->bold;
+ 		cell = &cursor;
+ 	}
+ 	fbcon_draw ( fbcon, cell, fbcon->xpos, fbcon->ypos );
+@@ -374,7 +412,7 @@ static void fbcon_handle_sgr ( struct ansiesc_context *ctx, unsigned int count,
+ 			fbcon_set_default_foreground ( fbcon );
+ 			fbcon_set_default_background ( fbcon );
+ 		} else if ( aspect == 1 ) {
+-			fbcon->bold = fbcon_colour ( fbcon, FBCON_BOLD );
++			fbcon->bold = 1;
+ 		} else if ( aspect == 22 ) {
+ 			fbcon->bold = 0;
+ 		} else if ( ( aspect >= 30 ) && ( aspect <= 37 ) ) {
+@@ -452,6 +490,20 @@ static struct ansiesc_handler fbcon_ansiesc_handlers[] = {
+ 	{ 0, NULL }
+ };
+ 
++/**
++ * Draw background over the whole screen, including margins
++ *
++ * @v fbcon		Frame buffer console
++ */
++static void fbcon_draw_background ( struct fbcon *fbcon ) {
++
++	if ( fbcon->picture.start ) {
++		memcpy ( fbcon->start, fbcon->picture.start, fbcon->len );
++	} else {
++		memset ( fbcon->start, 0, fbcon->len );
++	}
++}
++
+ /**
+  * Print a character to current cursor position
+  *
+@@ -461,6 +513,15 @@ static struct ansiesc_handler fbcon_ansiesc_handlers[] = {
+ void fbcon_putchar ( struct fbcon *fbcon, int character ) {
+ 	struct fbcon_text_cell *cell;
+ 
++	/* Start with an empty screen if something was drawn over the text */
++	if ( fbcon->overlaid ) {
++		fbcon->overlaid = 0;
++		fbcon->xpos = 0;
++		fbcon->ypos = 0;
++		fbcon_clear ( fbcon, 0 );
++		fbcon_draw_background ( fbcon );
++	}
++
+ 	/* Intercept ANSI escape sequences */
+ 	character = ansiesc_process ( &fbcon->ctx, character );
+ 	if ( character < 0 )
+@@ -494,9 +555,10 @@ void fbcon_putchar ( struct fbcon *fbcon, int character ) {
+ 	default:
+ 		/* Print character at current cursor position */
+ 		cell = fbcon_cell ( fbcon, fbcon->xpos, fbcon->ypos );
+-		cell->foreground = ( fbcon->foreground | fbcon->bold );
++		cell->foreground = fbcon->foreground;
+ 		cell->background = fbcon->background;
+ 		cell->character = character;
++		cell->bold = fbcon->bold;
+ 		fbcon_draw ( fbcon, cell, fbcon->xpos, fbcon->ypos );
+ 
+ 		/* Advance cursor */
+@@ -565,8 +627,12 @@ static int fbcon_picture_init ( struct fbcon *fbcon,
+ 	       fbcon, width, height, xgap, ( xgap + pixbuf->width ), ygap,
+ 	       ( ygap + pixbuf->height ) );
+ 
++	/* Extend the picture's corner colour to the edges of the screen */
++	raw = fbcon_colour ( fbcon, *pixbuf_pixel ( pixbuf, 0, 0 ) );
++	for ( offset = 0 ; offset < len ; offset += pixel->len )
++		memcpy ( ( picture->start + offset ), &raw, pixel->len );
++
+ 	/* Convert to frame buffer raw format */
+-	memset ( picture->start, 0, len );
+ 	for ( y = 0 ; y < height ; y++ ) {
+ 		offset = ( indent + ( y * pixel->stride ) );
+ 		rgb = pixbuf_pixel ( pixbuf, ( ( xgap < 0 ) ? -xgap : 0 ),
+@@ -666,7 +732,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+ 	/* Expand margin to accommodate whole characters */
+ 	width = ( pixel->width - fbcon->margin.left - fbcon->margin.right );
+ 	height = ( pixel->height - fbcon->margin.top - fbcon->margin.bottom );
+-	if ( ( width < FBCON_CHAR_WIDTH ) || ( height < font->height ) ) {
++	if ( ( width < font->width ) || ( height < font->height ) ) {
+ 		DBGC ( fbcon, "FBCON %p has unusable character area "
+ 		       "[%d-%d),[%d-%d)\n", fbcon, fbcon->margin.left,
+ 		       ( pixel->width - fbcon->margin.right ),
+@@ -675,7 +741,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+ 		rc = -EINVAL;
+ 		goto err_margin;
+ 	}
+-	xgap = ( width % FBCON_CHAR_WIDTH );
++	xgap = ( width % font->width );
+ 	ygap = ( height % font->height );
+ 	fbcon->margin.left += ( xgap / 2 );
+ 	fbcon->margin.top += ( ygap / 2 );
+@@ -685,9 +751,9 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+ 			  ( fbcon->margin.left * pixel->len ) );
+ 
+ 	/* Derive character geometry from pixel geometry */
+-	fbcon->character.width = ( width / FBCON_CHAR_WIDTH );
++	fbcon->character.width = ( width / font->width );
+ 	fbcon->character.height = ( height / font->height );
+-	fbcon->character.len = ( pixel->len * FBCON_CHAR_WIDTH );
++	fbcon->character.len = ( pixel->len * font->width );
+ 	fbcon->character.stride = ( pixel->stride * font->height );
+ 	DBGC ( fbcon, "FBCON %p is pixel %dx%d, char %dx%d at "
+ 	       "[%d-%d),[%d-%d)\n", fbcon, fbcon->pixel->width,
+@@ -711,21 +777,17 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+ 	}
+ 	fbcon_clear ( fbcon, 0 );
+ 
+-	/* Set framebuffer to all black (including margins) */
+-	memset ( fbcon->start, 0, fbcon->len );
+-
+ 	/* Generate pixel buffer from background image, if applicable */
+ 	if ( config->pixbuf &&
+ 	     ( ( rc = fbcon_picture_init ( fbcon, config->pixbuf ) ) != 0 ) )
+ 		goto err_picture;
+ 
+-	/* Draw background picture (including margins), if applicable */
+-	if ( fbcon->picture.start )
+-		memcpy ( fbcon->start, fbcon->picture.start, fbcon->len );
++	fbcon_draw_background ( fbcon );
+ 
+ 	/* Update console width and height */
+ 	console_set_size ( fbcon->character.width, fbcon->character.height );
+ 
++	fbcon_active = fbcon;
+ 	return 0;
+ 
+ 	ufree ( fbcon->picture.start );
+@@ -744,6 +806,7 @@ int fbcon_init ( struct fbcon *fbcon, void *start,
+  */
+ void fbcon_fini ( struct fbcon *fbcon ) {
+ 
++	fbcon_active = NULL;
+ 	ufree ( fbcon->text.cells );
+ 	ufree ( fbcon->picture.start );
+ }
+diff --git a/src/hci/tui/menu_ui.c b/src/hci/tui/menu_ui.c
+index b085be1bd..b0c514046 100644
+--- a/src/hci/tui/menu_ui.c
++++ b/src/hci/tui/menu_ui.c
+@@ -39,6 +39,7 @@ FILE_SECBOOT ( PERMITTED );
+ #include <ipxe/ansicol.h>
+ #include <ipxe/jumpscroll.h>
+ #include <ipxe/dynui.h>
++#include <ipxe/menu_gui.h>
+ 
+ /* Screen layout */
+ #define TITLE_ROW	1U
+@@ -58,6 +59,8 @@ struct menu_ui {
+ 	unsigned long timeout;
+ 	/** Post-activity timeout (0=indefinite) */
+ 	unsigned long retimeout;
++	/** Menu is drawn graphically */
++	int graphical;
+ };
+ 
+ /**
+@@ -75,6 +78,14 @@ static void draw_menu_item ( struct menu_ui *ui, unsigned int index ) {
+ 	size_t max_len;
+ 	size_t len;
+ 
++	/* The graphical menu is always redrawn as a whole */
++	if ( ui->graphical ) {
++		menu_gui_draw ( ui->dynui, ui->scroll.current,
++				( ( ui->timeout + TICKS_PER_SEC - 1 ) /
++				  TICKS_PER_SEC ) );
++		return;
++	}
++
+ 	/* Move to start of row */
+ 	row_offset = ( index - ui->scroll.first );
+ 	move ( ( MENU_ROW + row_offset ), MENU_COL );
+@@ -178,6 +189,15 @@ static int menu_loop ( struct menu_ui *ui, struct dynamic_item **selected ) {
+ 		/* Get key */
+ 		move = SCROLL_NONE;
+ 		key = getkey ( timeout );
++
++		/* Switch to another section, if applicable */
++		if ( ui->graphical ) {
++			item = menu_gui_adjacent_tab ( ui->dynui, key );
++			if ( item ) {
++				*selected = item;
++				return 0;
++			}
++		}
+ 		if ( key < 0 ) {
+ 			/* Choose default if we finally time out */
+ 			if ( ui->timeout == 0 )
+@@ -218,6 +238,8 @@ static int menu_loop ( struct menu_ui *ui, struct dynamic_item **selected ) {
+ 		while ( move ) {
+ 			move = jump_scroll_move ( &ui->scroll, move );
+ 			item = dynui_item ( ui->dynui, ui->scroll.current );
++			if ( ui->graphical && menu_gui_is_tab ( item ) )
++				continue;
+ 			if ( item->name )
+ 				break;
+ 		}
+@@ -289,6 +311,14 @@ int show_menu ( struct dynamic_ui *dynui, unsigned long timeout,
+ 		return -ENOENT;
+ 	}
+ 
++	/* Use the graphical menu, if possible */
++	ui.graphical = ( menu_gui_open ( dynui ) == 0 );
++	if ( ui.graphical ) {
++		ui.scroll.rows = ui.scroll.count;
++		draw_menu_item ( &ui, ui.scroll.current );
++		return menu_loop ( &ui, selected );
++	}
++
+ 	/* Initialise screen */
+ 	initscr();
+ 	start_color();
+diff --git a/src/include/ipxe/errfile.h b/src/include/ipxe/errfile.h
+index 8f6e84433..2c7ac968a 100644
+--- a/src/include/ipxe/errfile.h
++++ b/src/include/ipxe/errfile.h
+@@ -461,6 +461,7 @@ FILE_SECBOOT ( PERMITTED );
+ #define ERRFILE_tlskey		      ( ERRFILE_OTHER | 0x006e0000 )
+ #define ERRFILE_gcm		      ( ERRFILE_OTHER | 0x006f0000 )
+ #define ERRFILE_tlsfmt		      ( ERRFILE_OTHER | 0x00700000 )
++#define ERRFILE_menu_gui	      ( ERRFILE_OTHER | 0x00710000 )
+ 
+ /** @} */
+ 
+diff --git a/src/include/ipxe/fbcon.h b/src/include/ipxe/fbcon.h
+index 75cda3390..e4088393c 100644
+--- a/src/include/ipxe/fbcon.h
++++ b/src/include/ipxe/fbcon.h
+@@ -15,32 +15,23 @@ FILE_SECBOOT ( PERMITTED );
+ #include <ipxe/utf8.h>
+ #include <ipxe/console.h>
+ 
+-/** Character width, in pixels */
+-#define FBCON_CHAR_WIDTH 9
+-
+-/** Bold colour modifier (RGB value) */
+-#define FBCON_BOLD 0x555555
+-
+ /** Transparent background magic colour (raw colour value) */
+ #define FBCON_TRANSPARENT 0xffffffff
+ 
+-/** A font glyph */
+-struct fbcon_font_glyph {
+-	/** Row bitmask */
+-	uint8_t bitmask[0];
+-};
+-
+ /** A font definition */
+ struct fbcon_font {
++	/** Character width (in pixels) */
++	unsigned int width;
+ 	/** Character height (in pixels) */
+ 	unsigned int height;
+ 	/**
+ 	 * Get character glyph
+ 	 *
+ 	 * @v character		Unicode character
+-	 * @ret glyph		Character glyph
++	 * @v bold		Use the bold weight
++	 * @ret glyph		Coverage of each pixel, from 0 to 255
+ 	 */
+-	const uint8_t * ( * glyph ) ( unsigned int character );
++	const uint8_t * ( * glyph ) ( unsigned int character, int bold );
+ };
+ 
+ /** A frame buffer geometry
+@@ -87,6 +78,19 @@ struct fbcon_colour_map {
+ 	uint8_t blue_lsb;
+ };
+ 
++/**
++ * Check for eight bits per colour component, in separate bytes
++ *
++ * @v map		Colour mapping
++ * @ret is_8bit		Raw colours can be mixed byte by byte
++ */
++static inline int fbcon_is_8bit ( const struct fbcon_colour_map *map ) {
++	return ( ( map->red_scale == 0 ) && ( map->green_scale == 0 ) &&
++		 ( map->blue_scale == 0 ) && ( ( map->red_lsb % 8 ) == 0 ) &&
++		 ( ( map->green_lsb % 8 ) == 0 ) &&
++		 ( ( map->blue_lsb % 8 ) == 0 ) );
++}
++
+ /** A frame buffer text cell */
+ struct fbcon_text_cell {
+ 	/** Foreground colour */
+@@ -95,6 +99,8 @@ struct fbcon_text_cell {
+ 	uint32_t background;
+ 	/** Unicode character */
+ 	unsigned int character;
++	/** Use the bold weight */
++	int bold;
+ };
+ 
+ /** A frame buffer text array */
+@@ -131,8 +137,8 @@ struct fbcon {
+ 	uint32_t foreground;
+ 	/** Text background raw colour */
+ 	uint32_t background;
+-	/** Bold colour modifier raw colour */
+-	uint32_t bold;
++	/** Use the bold weight */
++	int bold;
+ 	/** Text cursor X position */
+ 	unsigned int xpos;
+ 	/** Text cursor Y position */
+@@ -147,6 +153,8 @@ struct fbcon {
+ 	struct fbcon_picture picture;
+ 	/** Display cursor */
+ 	int show_cursor;
++	/** Something else was drawn over the text, which is out of date */
++	int overlaid;
+ };
+ 
+ extern int fbcon_init ( struct fbcon *fbcon, void *start,
+@@ -156,5 +164,9 @@ extern int fbcon_init ( struct fbcon *fbcon, void *start,
+ 			struct console_configuration *config );
+ extern void fbcon_fini ( struct fbcon *fbcon );
+ extern void fbcon_putchar ( struct fbcon *fbcon, int character );
++extern uint32_t fbcon_colour ( struct fbcon *fbcon, uint32_t rgb );
++
++/** The frame buffer console in use, or NULL */
++extern struct fbcon *fbcon_active;
+ 
+ #endif /* _IPXE_FBCON_H */
+diff --git a/src/interface/efi/efi_fbcon.c b/src/interface/efi/efi_fbcon.c
+index 3896fd4d1..8ee49ad88 100644
+--- a/src/interface/efi/efi_fbcon.c
++++ b/src/interface/efi/efi_fbcon.c
+@@ -33,20 +33,17 @@ FILE_SECBOOT ( PERMITTED );
+ 
+ #include <string.h>
+ #include <strings.h>
+-#include <ctype.h>
+ #include <errno.h>
+ #include <assert.h>
+ #include <limits.h>
+ #include <ipxe/efi/efi.h>
+ #include <ipxe/efi/Protocol/GraphicsOutput.h>
+-#include <ipxe/efi/Protocol/HiiFont.h>
+ #include <ipxe/ansicol.h>
+ #include <ipxe/fbcon.h>
+ #include <ipxe/console.h>
+ #include <ipxe/uaccess.h>
+-#include <ipxe/umalloc.h>
+-#include <ipxe/rotate.h>
+ #include <config/console.h>
++#include "console_font.h"
+ 
+ /* Avoid dragging in EFI console if not otherwise used */
+ extern struct console_driver efi_console;
+@@ -64,12 +61,6 @@ struct console_driver efi_console __attribute__ (( weak ));
+ #define CONSOLE_EFIFB ( CONSOLE_USAGE_ALL & ~CONSOLE_USAGE_LOG )
+ #endif
+ 
+-/** Number of ASCII glyphs in cache */
+-#define EFIFB_ASCII 128
+-
+-/** Number of dynamic non-ASCII glyphs in cache */
+-#define EFIFB_DYNAMIC 32
+-
+ /* Forward declaration */
+ struct console_driver efifb_console __console_driver;
+ 
+@@ -77,8 +68,6 @@ struct console_driver efifb_console __console_driver;
+ struct efifb {
+ 	/** EFI graphics output protocol */
+ 	EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+-	/** EFI HII font protocol */
+-	EFI_HII_FONT_PROTOCOL *hiifont;
+ 	/** Saved mode */
+ 	UINT32 saved_mode;
+ 
+@@ -92,239 +81,33 @@ struct efifb {
+ 	struct fbcon_colour_map map;
+ 	/** Font definition */
+ 	struct fbcon_font font;
+-	/** Character glyph cache */
+-	uint8_t *glyphs;
+-	/** Dynamic characters in cache */
+-	unsigned int dynamic[EFIFB_DYNAMIC];
+-	/** Next dynamic character cache entry to evict */
+-	unsigned int next;
+ };
+ 
+ /** The EFI frame buffer */
+ static struct efifb efifb;
+ 
+-/**
+- * Draw character glyph
+- *
+- * @v character		Character
+- * @v index		Index within glyph cache
+- * @v toggle		Bits to toggle in each bitmask
+- * @ret height		Character height, or negative error
+- */
+-static int efifb_draw ( unsigned int character, unsigned int index,
+-			unsigned int toggle ) {
+-	EFI_BOOT_SERVICES *bs = efi_systab->BootServices;
+-	EFI_IMAGE_OUTPUT *blt;
+-	EFI_GRAPHICS_OUTPUT_BLT_PIXEL *pixel;
+-	unsigned int height;
+-	unsigned int x;
+-	unsigned int y;
+-	uint8_t *glyph;
+-	uint8_t bitmask;
+-	EFI_STATUS efirc;
+-	int rc;
+-
+-	/* Clear existing glyph */
+-	glyph = &efifb.glyphs[ index * efifb.font.height ];
+-	memset ( glyph, 0, efifb.font.height );
+-
+-	/* Get glyph */
+-	blt = NULL;
+-	if ( ( efirc = efifb.hiifont->GetGlyph ( efifb.hiifont, character,
+-						 NULL, &blt, NULL ) ) != 0 ) {
+-		rc = -EEFI ( efirc );
+-		DBGC ( &efifb, "EFIFB could not get glyph %#02x: %s\n",
+-		       character, strerror ( rc ) );
+-		goto err_get;
+-	}
+-	assert ( blt != NULL );
+-
+-	/* Sanity check */
+-	if ( blt->Width > 8 ) {
+-		DBGC ( &efifb, "EFIFB glyph %#02x invalid width %d\n",
+-		       character, blt->Width );
+-		rc = -EINVAL;
+-		goto err_width;
+-	}
+-
+-	/* Convert glyph to bitmap */
+-	pixel = blt->Image.Bitmap;
+-	height = blt->Height;
+-	for ( y = 0 ; ( ( y < height ) && ( y < efifb.font.height ) ) ; y++ ) {
+-		bitmask = 0;
+-		for ( x = 0 ; x < blt->Width ; x++ ) {
+-			bitmask = rol8 ( bitmask, 1 );
+-			if ( pixel->Blue || pixel->Green || pixel->Red )
+-				bitmask |= 0x01;
+-			pixel++;
+-		}
+-		bitmask ^= toggle;
+-		*(glyph++) = bitmask;
+-	}
+-
+-	/* Free glyph */
+-	bs->FreePool ( blt );
+-
+-	return height;
+-
+- err_width:
+-	bs->FreePool ( blt );
+- err_get:
+-	return rc;
+-}
+-
+-/**
+- * Draw "unknown character" glyph
+- *
+- * @v index		Index within glyph cache
+- * @ret rc		Return status code
+- */
+-static int efifb_draw_unknown ( unsigned int index ) {
+-
+-	/* Draw an inverted '?' glyph */
+-	return efifb_draw ( '?', index, -1U );
+-}
+-
+-/**
+- * Get dynamic glyph index
+- *
+- * @v character		Unicode character
+- * @ret index		Glyph cache index
+- */
+-static unsigned int efifb_dynamic ( unsigned int character ) {
+-	unsigned int dynamic;
+-	unsigned int index;
+-	unsigned int i;
+-	int height;
+-
+-	/* Search existing cached entries */
+-	for ( i = 0 ; i < EFIFB_DYNAMIC ; i++ ) {
+-		if ( character == efifb.dynamic[i] )
+-			return ( EFIFB_ASCII + i );
+-	}
+-
+-	/* Overwrite the oldest cache entry */
+-	dynamic = ( efifb.next++ % EFIFB_DYNAMIC );
+-	index = ( EFIFB_ASCII + dynamic );
+-	DBGC2 ( &efifb, "EFIFB dynamic %#02x is glyph %#02x\n",
+-		dynamic, character );
+-
+-	/* Draw glyph */
+-	height = efifb_draw ( character, index, 0 );
+-	if ( height < 0 )
+-		efifb_draw_unknown ( index );
+-
+-	/* Record cached character */
+-	efifb.dynamic[dynamic] = character;
+-
+-	return index;
+-}
+-
+ /**
+  * Get character glyph
+  *
+  * @v character		Unicode character
+- * @ret glyph		Character glyph to fill in
++ * @v bold		Use the bold weight
++ * @ret glyph		Coverage of each pixel, from 0 to 255
+  */
+-static const uint8_t * efifb_glyph ( unsigned int character ) {
++static const uint8_t * efifb_glyph ( unsigned int character, int bold ) {
+ 	unsigned int index;
+ 
+-	/* Identify glyph */
+-	if ( character < EFIFB_ASCII ) {
+-
+-		/* ASCII character: use fixed cache entry */
+-		index = character;
+-
+-	} else {
+-
+-		/* Non-ASCII character: use dynamic glyph cache */
+-		index = efifb_dynamic ( character );
+-	}
+-
+-	/* Return cached glyph */
+-	return &efifb.glyphs[ index * efifb.font.height ];
+-}
+-
+-/**
+- * Get character glyphs
+- *
+- * @ret rc		Return status code
+- */
+-static int efifb_glyphs ( void ) {
+-	unsigned int character;
+-	int height;
+-	int max;
+-	size_t len;
+-	int rc;
+-
+-	/* Get font height.  The GetFontInfo() call nominally returns
+-	 * this information in an EFI_FONT_DISPLAY_INFO structure, but
+-	 * is known to fail on many UEFI implementations.  Instead, we
+-	 * iterate over all printable characters to find the maximum
+-	 * height.
+-	 */
+-	efifb.font.height = 0;
+-	max = 0;
+-	for ( character = 0 ; character < EFIFB_ASCII ; character++ ) {
+-
+-		/* Skip non-printable characters */
+-		if ( ! isprint ( character ) )
+-			continue;
+-
+-		/* Get glyph */
+-		height = efifb_draw ( character, 0, 0 );
+-		if ( height < 0 ) {
+-			rc = height;
+-			goto err_height;
+-		}
+-
+-		/* Calculate maximum height */
+-		if ( max < height )
+-			max = height;
++	/* The font covers printable ASCII */
++	if ( character < ' ' ) {
++		character = ' ';
++	} else if ( character > '~' ) {
++		character = '?';
+ 	}
+-	if ( ! max ) {
+-		DBGC ( &efifb, "EFIFB could not get font height\n" );
+-		return -ENOENT;
+-	}
+-	efifb.font.height = max;
+-
+-	/* Allocate glyph data */
+-	len = ( ( EFIFB_ASCII + EFIFB_DYNAMIC ) * efifb.font.height );
+-	efifb.glyphs = umalloc ( len );
+-	if ( ! efifb.glyphs ) {
+-		rc = -ENOMEM;
+-		goto err_alloc;
+-	}
+-	memset ( efifb.glyphs, 0, len );
+-
+-	/* Get font data */
+-	for ( character = 0 ; character < EFIFB_ASCII ; character++ ) {
+-
+-		/* Skip non-printable characters */
+-		if ( ! isprint ( character ) ) {
+-			efifb_draw_unknown ( character );
+-			continue;
+-		}
++	index = ( character - ' ' );
++	if ( bold )
++		index += ( '~' - ' ' + 1 );
+ 
+-		/* Get glyph */
+-		height = efifb_draw ( character, character, 0 );
+-		if ( height < 0 ) {
+-			rc = height;
+-			goto err_draw;
+-		}
+-	}
+-
+-	/* Clear dynamic glyph character cache */
+-	memset ( efifb.dynamic, 0, sizeof ( efifb.dynamic ) );
+-
+-	efifb.font.glyph = efifb_glyph;
+-	return 0;
+-
+- err_draw:
+-	ufree ( efifb.glyphs );
+- err_alloc:
+- err_height:
+-	return rc;
++	return &console_coverage[ index * CONSOLE_CELL_WIDTH *
++				  CONSOLE_CELL_HEIGHT ];
+ }
+ 
+ /**
+@@ -528,19 +311,10 @@ static int efifb_init ( struct console_configuration *config ) {
+ 	}
+ 	efifb.gop = interface;
+ 
+-	/* Locate HII font protocol */
+-	if ( ( efirc = bs->LocateProtocol ( &efi_hii_font_protocol_guid,
+-					    NULL, &interface ) ) != 0 ) {
+-		rc = -EEFI ( efirc );
+-		DBGC ( &efifb, "EFIFB could not locate HII font protocol: %s\n",
+-		       strerror ( rc ) );
+-		goto err_locate_hiifont;
+-	}
+-	efifb.hiifont = interface;
+-
+-	/* Locate glyphs */
+-	if ( ( rc = efifb_glyphs() ) != 0 )
+-		goto err_glyphs;
++	/* Describe the built-in font */
++	efifb.font.width = CONSOLE_CELL_WIDTH;
++	efifb.font.height = CONSOLE_CELL_HEIGHT;
++	efifb.font.glyph = efifb_glyph;
+ 
+ 	/* Save original mode */
+ 	efifb.saved_mode = efifb.gop->Mode->Mode;
+@@ -595,9 +369,6 @@ static int efifb_init ( struct console_configuration *config ) {
+ 	efifb_restore();
+  err_set_mode:
+  err_select_mode:
+-	ufree ( efifb.glyphs );
+- err_glyphs:
+- err_locate_hiifont:
+  err_locate_gop:
+ 	return rc;
+ }
+@@ -613,9 +384,6 @@ static void efifb_fini ( void ) {
+ 
+ 	/* Restore saved mode */
+ 	efifb_restore();
+-
+-	/* Free glyphs */
+-	ufree ( efifb.glyphs );
+ }
+ 
+ /**

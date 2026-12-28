@@ -1,0 +1,64 @@
+"""Start BootDeck: python3 -m bootdeck"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import signal
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+from . import __version__
+from .app import IN_CONTAINER, BootDeck
+from .network import list_interfaces
+from .server import Server
+
+DEFAULT_PORT = 8080
+
+
+def _parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="bootdeck", description="Start computers from your network.")
+    parser.add_argument("--data", type=Path, default=os.environ.get("BOOTDECK_DATA", "data"),
+                        help="folder for settings and downloaded systems (default: %(default)s)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("BOOTDECK_PORT", DEFAULT_PORT)),
+                        help="port of the website and the boot files (default: %(default)s)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the website")
+    parser.add_argument("--verbose", action="store_true", help="log every request")
+    parser.add_argument("--version", action="version", version=__version__)
+    return parser.parse_args()
+
+
+def main() -> int:
+    arguments = _parse_arguments()
+    logging.basicConfig(
+        level=logging.DEBUG if arguments.verbose else logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    bootdeck = BootDeck(arguments.data.resolve(), arguments.port)
+    try:
+        server = Server(bootdeck)
+    except OSError as error:
+        print(f"Port {arguments.port} cannot be used: {error.strerror}. Choose another one with --port.", file=sys.stderr)
+        return 1
+
+    stopped = threading.Event()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda *_: stopped.set())
+    threading.Thread(target=server.serve_forever, name="web", daemon=True).start()
+
+    addresses = [interface.address for interface in list_interfaces()] or ["localhost"]
+    print("\nOpen this link to set up BootDeck. Keep it private, because it gives full control:\n", flush=True)
+    for address in addresses:
+        print(f"  http://{address}:{arguments.port}/?key={bootdeck.key}", flush=True)
+    print("\nPress Ctrl-C to stop.\n", flush=True)
+    if not arguments.no_browser and not IN_CONTAINER and sys.stdout.isatty():
+        webbrowser.open(f"http://localhost:{arguments.port}/?key={bootdeck.key}")
+
+    bootdeck.watch(stopped)
+    server.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

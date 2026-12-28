@@ -1,0 +1,313 @@
+"""Run with: python3 -m unittest discover tests"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import re
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import mock
+
+from bootdeck import app, catalog, downloads, menu, network, settings
+from bootdeck.computers import Computers
+from bootdeck.server import Server
+
+HOME = network.Interface("eth0", "Ethernet", "192.168.1.20", "255.255.255.0", "192.168.1.1")
+OFFICE = network.Interface("eth0", "Ethernet", "10.1.0.20", "255.255.0.0", "10.1.0.1")
+MAC = "52:54:00:12:34:56"
+
+
+def values(**changes):
+    return {"interface": "eth0", "router": "192.168.1.1", "systems": ["ubuntu", "memtest", "debian-install"],
+            "password": "k7mpw3xd", **changes}
+
+
+class MenuTest(unittest.TestCase):
+    everything = settings.parse(values(
+        systems=[s.id for s in catalog.SYSTEMS],
+        custom=[{"label": "Lab image", "kernel": "http://10.0.0.5/k", "initrd": "", "args": ""}]))
+
+    def render(self, chosen, ready=tuple(downloads.RELEASES)):
+        return menu.render_menu(chosen, ready)
+
+    def test_every_choice_and_goto_leads_to_a_label(self):
+        script = self.render(self.everything)
+        labels = set(re.findall(r"^:(\S+)$", script, re.M))
+        targets = set(re.findall(r"\bgoto (\w[\w-]*)", script))
+        targets |= set(re.findall(r"^item (?:--key \d )?(\w[\w-]*) ", script, re.M))
+        self.assertEqual(targets - labels, set())
+        self.assertNotRegex(script, r"(?m)^@")
+
+    def test_network_adapter_is_closed_before_the_system_starts(self):
+        script = self.render(self.everything)
+        self.assertRegex(script, r"(?s):hand_over\n.*?\nifclose\n[^:]*\nboot ")
+        for name in ("start_linux", "start_memtest"):
+            block = script.split(f"\n:{name}\n")[1].split("\n:")[0]
+            self.assertTrue(block.rstrip().split("\n\n")[0].endswith("goto hand_over"))
+
+    def test_systems_still_downloading_are_left_out(self):
+        script = self.render(settings.parse(values()), ready={"memtest"})
+        self.assertNotIn("ubuntu_ubuntu ", script)
+        self.assertNotIn("item tab_run", script)
+        self.assertIn("chip_memtest", script)
+        self.assertIn("debian_debian-install", script)
+
+    def test_sections_fit_on_one_page_of_the_graphical_menu(self):
+        script = self.render(self.everything)
+        for page in script.split("\nmenu ")[1:]:
+            self.assertLessEqual(len(re.findall(r"^item --key", page.split("\ngoto ")[0], re.M)), 9)
+
+    def test_autostart_opens_the_section_of_the_system(self):
+        script = self.render(settings.parse(values(autostart="memtest", autostart_s=20)))
+        self.assertIn("set page repair\nset default chip_memtest\nset timeout 20000\n", script)
+        self.assertIn("set timeout 0\n", self.render(settings.parse(values())).split(":theme")[0])
+
+    def test_password_appears_only_when_asked_for(self):
+        self.assertIn("ubuntu / k7mpw3xd", self.render(settings.parse(values())))
+        self.assertNotIn("k7mpw3xd", self.render(settings.parse(values(show_password=False))))
+
+    def test_user_data_survives_quotes_in_the_password(self):
+        text = menu.render_seed("user-data", settings.parse(values(password="a\"b:'c", show_password=False)))
+        self.assertEqual(json.loads(text.split("\n", 1)[1])["users"][0]["plain_text_passwd"], "a\"b:'c")
+
+
+class SettingsTest(unittest.TestCase):
+    def rejects(self, field, **changes):
+        with self.assertRaises(settings.SettingsError) as caught:
+            settings.parse(values(**changes))
+        self.assertEqual(caught.exception.field, field)
+
+    def test_rejects_text_that_would_change_the_boot_script(self):
+        custom = {"label": "x", "kernel": "http://a/k"}
+        self.rejects("custom", custom=[{**custom, "label": "x\nshell"}])
+        self.rejects("custom", custom=[{**custom, "args": "quiet || shell"}])
+        self.rejects("custom", custom=[{**custom, "args": "${net0/mac}"}])
+        self.rejects("custom", custom=[{**custom, "kernel": "file:///etc/passwd"}])
+
+    def test_rejects_unusable_choices(self):
+        self.rejects("systems", systems=[])
+        self.rejects("systems", systems=["windows"])
+        self.rejects("password", password="a b c d")
+        self.rejects("autostart", autostart="gparted")
+        self.rejects("ssh_keys", ssh_keys="-----BEGIN OPENSSH PRIVATE KEY-----")
+
+    def test_saved_file_is_private_and_reads_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            saved = settings.parse(values(ssh_keys="ssh-ed25519 AAAAC3Nz me@home\n", autostart="disk"))
+            settings.save(path, saved)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(settings.load(path), saved)
+
+
+class NetworkTest(unittest.TestCase):
+    def test_linux_skips_containers_and_vpns(self):
+        def link(name, address, *flags):
+            return {"ifname": name, "flags": ["UP", *flags],
+                    "addr_info": [{"family": "inet", "local": address, "prefixlen": 24}]}
+        addresses = json.dumps([link("lo", "127.0.0.1"), link("eno1", "192.168.1.20"),
+                                link("docker0", "172.17.0.1"), link("corp", "10.9.0.2", "POINTOPOINT")])
+        routes = json.dumps([{"dev": "corp"}, {"dev": "eno1", "gateway": "192.168.1.9", "metric": 600},
+                             {"dev": "eno1", "gateway": "192.168.1.1", "metric": 100}])
+        self.assertEqual(network.parse_linux(addresses, routes),
+                         [network.Interface("eno1", "eno1", "192.168.1.20", "255.255.255.0", "192.168.1.1")])
+
+    def test_macos_skips_inactive_and_vpns(self):
+        text = (
+            "lo0: flags=8049<UP,LOOPBACK> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\n"
+            "en0: flags=8863<UP> mtu 1500\n\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255\n\tstatus: active\n"
+            "en5: flags=8863<UP> mtu 1500\n\tinet 10.0.0.3 netmask 0xffffff00\n\tstatus: inactive\n"
+            "utun4: flags=8051<UP,POINTOPOINT> mtu 1400\n\tinet 10.8.0.2 --> 10.8.0.2 netmask 0xffffffff\n")
+        self.assertEqual(network.parse_ifconfig(text), [("en0", "192.168.1.20", "255.255.255.0")])
+
+
+class ComputersTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.computers = Computers(clock=lambda: self.now)
+
+    def one(self):
+        [computer] = self.computers.list()
+        return computer
+
+    def ask(self):
+        self.computers.read_dnsmasq_line(f"dnsmasq-dhcp[1]: 3390436962 PXE(en0) {MAC} proxy\n")
+
+    def test_follows_a_start_to_the_login_screen(self):
+        self.ask()
+        self.assertEqual(self.one()["stage"], "asked")
+        self.computers.read_dnsmasq_line("dnsmasq-tftp[1]: sent /data/tftp/snponly.efi to 192.168.1.50\n")
+        self.assertEqual(self.one()["stage"], "boot_file")
+        self.ask()  # iPXE asks again while it opens the menu.
+        self.assertEqual(self.one()["stage"], "boot_file")
+        self.computers.report(MAC, "192.168.1.50", {"maker": "LENOVO", "model": "82LU", "cpu": "i7\0\0"})
+        self.assertEqual((self.one()["stage"], self.one()["cpu"]), ("menu", "i7"))
+        for name, stage in (("vmlinuz", "loading"), ("initrd", "loading"), ("squashfs", "started"),
+                            ("squashfs.verity", "started")):
+            self.computers.request_file(MAC, "192.168.1.51", "ubuntu", name)
+            self.assertEqual(self.one()["stage"], stage)
+        self.computers.request_seed(MAC, "192.168.1.51")
+        self.assertEqual((self.one()["stage"], self.one()["address"]), ("ready", "192.168.1.51"))
+        self.now = 9999
+        self.assertIsNone(self.one()["hint"])
+
+    def test_explains_where_a_computer_is_stuck(self):
+        self.ask()
+        self.assertIsNone(self.one()["hint"])
+        self.now += 60
+        self.assertIn("firewall", self.one()["hint"])
+        self.computers.read_dnsmasq_line("dnsmasq-tftp[1]: sent /data/tftp/snponly.efi to 192.168.1.50")
+        self.now += 60
+        self.assertIn("Secure Boot", self.one()["hint"])
+        self.computers.request_file(MAC, "192.168.1.50", "ubuntu", "initrd")
+        self.now += 200
+        self.assertIn("Safe graphics", self.one()["hint"])
+
+
+class DownloadTest(unittest.TestCase):
+    content = b"system image " * 200_000
+
+    def setUp(self):
+        test = self
+
+        class Origin(BaseHTTPRequestHandler):
+            requests: list = []
+
+            def do_GET(self):
+                self.requests.append(self.headers.get("Range"))
+                start = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(test.content) - start))
+                self.end_headers()
+                # The first answer breaks off half way.
+                end = len(test.content) // 2 if len(self.requests) == 1 else None
+                self.wfile.write(test.content[start:end])
+
+            def log_message(self, *_):
+                pass
+
+        self.origin = Origin
+        self.server = HTTPServer(("127.0.0.1", 0), Origin)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.folder = tempfile.TemporaryDirectory()
+        self.target = Path(self.folder.name, "image")
+        self.url = f"http://127.0.0.1:{self.server.server_port}/image"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.folder.cleanup()
+
+    def test_continues_after_a_broken_connection(self):
+        remote = downloads.RemoteFile(self.url, hashlib.sha512(self.content).hexdigest())
+        downloads.fetch(remote, self.target, lambda _: None)
+        self.assertEqual(self.target.read_bytes(), self.content)
+        self.assertEqual(self.origin.requests, [None, f"bytes={len(self.content) // 2}-"])
+
+    def test_deletes_a_file_with_the_wrong_checksum(self):
+        with self.assertRaisesRegex(downloads.DownloadError, "does not match"):
+            downloads.fetch(downloads.RemoteFile(self.url, "0" * 64), self.target, lambda _: None)
+        self.assertFalse(self.target.exists())
+
+    def test_reads_every_style_of_checksum_list(self):
+        checksum = "ab" * 32
+        for line in (f"{checksum}  a.iso", f"{checksum} *a.iso", f"{checksum}  v9.20/a.iso", f"<p>{checksum}  a.iso</p>"):
+            self.assertEqual(downloads.find_checksum(f"{'cd' * 32}  a.iso.zip\n{line}\n", "a.iso"), checksum)
+        with self.assertRaises(downloads.DownloadError):
+            downloads.find_checksum(f"{checksum}  b.iso", "a.iso")
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.interface = HOME
+        for target, replacement in (
+            ("bootdeck.app.find_interface", lambda name: self.interface),
+            ("bootdeck.app.list_interfaces", lambda: [self.interface]),
+            ("bootdeck.app.find_reply_interface", lambda interface: interface.name),
+            ("bootdeck.app.Library.request", lambda library, system_id: None),
+        ):
+            patch = mock.patch(target, replacement)
+            patch.start()
+            self.addCleanup(patch.stop)
+        dnsmasq = mock.patch("bootdeck.app.Dnsmasq")
+        self.dnsmasq = dnsmasq.start().return_value
+        self.dnsmasq.check_failure.return_value = None
+        self.dnsmasq.is_waiting = False
+        self.dnsmasq.lines = []
+        self.addCleanup(dnsmasq.stop)
+        self.bootdeck = app.BootDeck(Path(self.folder.name), 0)
+        self.server = Server(self.bootdeck)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.folder.cleanup)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, method, path, body=None, signed_in=True, **headers):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        if signed_in:
+            headers["Cookie"] = f"bootdeck_key={self.bootdeck.key}"
+        connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+        response = connection.getresponse()
+        content = response.read().decode("utf-8", "replace")
+        connection.close()
+        return response, content
+
+    def test_website_needs_the_key(self):
+        self.assertEqual(self.ask("GET", "/api/state", signed_in=False)[0].status, 401)
+        self.assertEqual(self.ask("POST", "/api/settings", values(), signed_in=False)[0].status, 401)
+        self.assertIn("Open the setup link", self.ask("GET", "/", signed_in=False)[1])
+        self.assertIn("Open the setup link", self.ask("GET", "/?key=wrong", signed_in=False)[1])
+        response, _ = self.ask("GET", f"/?key={self.bootdeck.key}", signed_in=False)
+        self.assertEqual((response.status, response.headers["Location"]), (303, "/"))
+        self.assertIn("HttpOnly; SameSite=Strict", response.headers["Set-Cookie"])
+
+    def test_other_websites_cannot_use_the_sign_in(self):
+        response, _ = self.ask("POST", "/api/settings", values(), Origin="http://evil.example")
+        self.assertEqual(response.status, 401)
+        self.assertIsNone(self.bootdeck.settings)
+
+    def test_private_files_stay_private(self):
+        self.ask("POST", "/api/settings", values())
+        for path in ("/../settings.json", "/%2e%2e/app.py", f"/boot/from/{MAC.replace(':', '-')}/systems/ubuntu/../../key",
+                     f"/boot/from/{MAC.replace(':', '-')}/systems/../settings.json"):
+            response, content = self.ask("GET", path, signed_in=False)
+            self.assertEqual(response.status, 404, path)
+            self.assertNotIn(self.bootdeck.key, content)
+
+    def test_browser_can_ask_for_everything_at_once(self):
+        self.assertGreaterEqual(self.server.request_queue_size, 64)
+        response, content = self.ask("GET", "/Figtree.ttf", signed_in=False)
+        self.assertEqual((response.status, response.headers["Content-Type"]), (200, "font/ttf"))
+
+    def test_setup_makes_the_menu_available(self):
+        self.assertEqual(self.ask("GET", "/boot/menu.ipxe", signed_in=False)[0].status, 404)
+        response, content = self.ask("POST", "/api/settings", values(password="x"))
+        self.assertEqual((response.status, json.loads(content)["field"]), (400, "password"))
+        self.assertEqual(self.ask("POST", "/api/settings", values())[0].status, 200)
+        self.assertIn("menu Install", self.ask("GET", "/boot/menu.ipxe", signed_in=False)[1])
+        self.dnsmasq.start.assert_called_once_with(HOME)
+
+    def test_follows_a_new_address_but_stops_on_a_different_network(self):
+        self.ask("POST", "/api/settings", values())
+        moved = network.Interface("eth0", "Ethernet", "192.168.1.77", "255.255.255.0", "192.168.1.1")
+        self.interface = moved
+        self.bootdeck._check()
+        self.dnsmasq.start.assert_called_with(moved)
+        self.assertIn("192.168.1.77", Path(self.folder.name, "tftp", "autoexec.ipxe").read_text())
+
+        self.interface = OFFICE
+        self.bootdeck._check()
+        self.assertEqual(self.bootdeck.state()["service"]["state"], "wrong_network")
+        self.dnsmasq.start.assert_called_with(moved)
+        self.ask("POST", "/api/network/accept", {})
+        self.dnsmasq.start.assert_called_with(OFFICE)
+
+
+if __name__ == "__main__":
+    unittest.main()

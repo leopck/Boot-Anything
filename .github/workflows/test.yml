@@ -1,0 +1,66 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.9" }
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: macos-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -W error -m unittest discover tests
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck start.sh ipxe/build.sh tests/boot.sh
+      - run: node --check bootdeck/web/app.js
+
+  boot:
+    name: Start a virtual PC
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t bootdeck .
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf dnsmasq-base netcat-openbsd
+      - run: sudo env OUTPUT=/tmp/bootdeck-boot tests/boot.sh ubuntu ready
+      - run: sudo env OUTPUT=/tmp/bootdeck-boot-bios FIRMWARE=bios tests/boot.sh memtest started
+      - if: always()
+        run: sudo chmod -R a+rX /tmp/bootdeck-boot*
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test
+          path: |
+            /tmp/bootdeck-boot*/*.png
+            /tmp/bootdeck-boot*/*.log
+
+  ipxe:
+    name: Build iPXE
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin python3-pil
+      - run: |
+          sudo ln -s /usr/bin/gcc /usr/local/bin/x86_64-linux-gnu-gcc || true
+          ipxe/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snponly.efi
+          path: bootdeck/boot/snponly.efi

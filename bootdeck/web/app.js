@@ -1,0 +1,539 @@
+// The setup wizard and the dashboard. Everything on screen comes from /api/state.
+
+const REFRESH_MS = 2000;
+const STEPS = ["Network", "Systems", "Preferences", "Review"];
+const SECTIONS = {
+  Run: "Start without installing anything",
+  Repair: "Find and fix problems",
+  Install: "Put a new system on a computer",
+};
+const BOOT_KEYS = [
+  ["Acer", "F12"], ["ASUS", "Esc or F8"], ["Dell", "F12"], ["Framework", "F12"],
+  ["HP", "F9"], ["Lenovo", "F12"], ["MSI", "F11"], ["Gigabyte", "F12"],
+];
+const STAGES = ["asked", "boot_file", "menu", "loading", "started", "ready"];
+const PASSWORD_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"; // gitleaks:allow
+
+const page = document.getElementById("page");
+const topActions = document.getElementById("top-actions");
+
+let state = null;
+let draft = null; // The settings being edited, or null while the dashboard is shown.
+let step = 0;
+let shown = ""; // What the dashboard shows, to redraw it only after a change.
+const open = new Set(); // Names of the <details> that are open.
+
+// Building the page
+
+function h(tag, properties = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(properties)) {
+    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
+    else if (name === "class") element.className = value;
+    else if (name in element && name !== "list") element[name] = value;
+    else if (value !== null && value !== false) element.setAttribute(name, value);
+  }
+  element.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  return element;
+}
+
+function icon(name) {
+  const element = h("span", { class: `icon icon-${name}`, "aria-hidden": "true" });
+  element.style.setProperty("--shape", `url("icons/${name}.svg")`);
+  return element;
+}
+
+function details(name, summary, ...children) {
+  return h("details", {
+    open: open.has(name),
+    ontoggle: (event) => (event.target.open ? open.add(name) : open.delete(name)),
+  }, h("summary", {}, summary), ...children);
+}
+
+function size(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
+function plural(count, one, many = `${one}s`) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+// Talking to the server
+
+async function call(path, values) {
+  const response = await fetch(path, values === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values),
+  });
+  if (response.status === 401) location.reload();
+  const answer = await response.json().catch(() => ({ error: `BootDeck answered ${response.status}.` }));
+  if (!response.ok) throw Object.assign(new Error(answer.error), { field: answer.field });
+  return answer;
+}
+
+async function act(path, values = {}) {
+  try {
+    state = await call(path, values);
+    showDashboard();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function refresh() {
+  try {
+    state = await call("/api/state");
+    document.getElementById("offline").hidden = true;
+    if (!state.settings && !draft) startWizard();
+    else if (!draft) showDashboard();
+    else if (step === 0) updateNetworks();
+  } catch {
+    document.getElementById("offline").hidden = false;
+  }
+  setTimeout(refresh, REFRESH_MS);
+}
+
+// The wizard
+
+function newPassword() {
+  const numbers = crypto.getRandomValues(new Uint32Array(8));
+  return Array.from(numbers, (number) => PASSWORD_LETTERS[number % PASSWORD_LETTERS.length]).join("");
+}
+
+function startWizard(atStep = 0) {
+  const saved = state.settings;
+  draft = saved
+    ? { ...structuredClone(saved), ssh_keys: saved.ssh_keys.join("\n") }
+    : {
+      interface: state.interfaces[0]?.name ?? "",
+      systems: state.systems.filter((system) => system.recommended).map((system) => system.id),
+      password: newPassword(), show_password: true, ssh_keys: "", autostart: null, autostart_s: 15, custom: [],
+    };
+  showStep(atStep);
+}
+
+function showStep(next, error = null) {
+  step = next;
+  shown = "";
+  const title = [
+    "Which network are the computers on?", "What should they be able to start?",
+    "How should it behave?", "Ready to start?",
+  ][step];
+  const last = step === STEPS.length - 1;
+  topActions.replaceChildren(
+    state.settings ? h("button", { class: "quiet", onclick: closeWizard }, "Cancel") : "",
+  );
+  page.replaceChildren(
+    h("ol", { class: "steps" }, STEPS.map((name, index) => h("li", {
+      class: index === step ? "current" : index < step ? "done" : "",
+      "aria-current": index === step ? "step" : null,
+    }, index < step || state.settings
+      ? h("button", { class: "link", onclick: () => showStep(index) }, name) : name))),
+    h("h1", {}, title),
+    h("form", {
+      noValidate: true,
+      onsubmit: (event) => {
+        event.preventDefault();
+        if (last) save();
+        else advance();
+      },
+    },
+    [networkStep, systemsStep, preferencesStep, reviewStep][step](),
+    h("p", { id: "error", class: "notice bad", role: "alert", hidden: !error }, error ?? ""),
+    h("div", { class: "actions" },
+      step > 0 && h("button", { type: "button", onclick: () => showStep(step - 1) }, "Back"),
+      h("button", { class: "primary", type: "submit", id: "next" },
+        !last ? "Continue" : state.settings ? "Save changes" : "Start BootDeck")),
+    ),
+  );
+  window.scrollTo(0, 0);
+  page.focus({ preventScroll: true });
+}
+
+function closeWizard() {
+  draft = null;
+  showDashboard();
+}
+
+function showError(message) {
+  const element = document.getElementById("error");
+  element.textContent = message;
+  element.hidden = false;
+  element.scrollIntoView({ block: "nearest" });
+}
+
+function advance() {
+  if (step === 0 && !draft.interface) return showError("Choose a network.");
+  if (step === 1 && !draft.systems.length && !draft.custom.length) return showError("Choose at least one system.");
+  showStep(step + 1);
+}
+
+async function save() {
+  const button = document.getElementById("next");
+  button.disabled = true;
+  try {
+    state = await call("/api/settings", draft);
+    draft = null;
+    showDashboard();
+    window.scrollTo(0, 0);
+  } catch (error) {
+    const steps = { interface: 0, systems: 1, custom: 1, password: 2, ssh_keys: 2, autostart: 2, autostart_s: 2 };
+    showStep(steps[error.field] ?? step, error.message);
+  }
+}
+
+// Step 1: network
+
+function networkStep() {
+  return h("div", {},
+    h("p", { class: "lead" }, "BootDeck works next to your router. The router keeps giving out addresses, and nothing on it has to change."),
+    h("div", { id: "networks", class: "choices" }, networkChoices()),
+  );
+}
+
+function networkChoices() {
+  if (!state.interfaces.length) {
+    return [h("p", { class: "notice bad" }, "This server is not connected to a network. Plug in a cable or join a Wi-Fi network, and it will show up here.")];
+  }
+  if (!state.interfaces.some((item) => item.name === draft.interface)) draft.interface = state.interfaces[0].name;
+  const chosen = state.interfaces.find((item) => item.name === draft.interface);
+  return [
+    ...state.interfaces.map((item) => h("label", { class: "choice" },
+      h("input", {
+        type: "radio", name: "interface", value: item.name, checked: item.name === draft.interface,
+        onchange: () => { draft.interface = item.name; updateNetworks(true); },
+      }),
+      h("span", { class: "grow" },
+        h("strong", {}, item.label, item.label !== item.name && h("small", {}, ` ${item.name}`)),
+        h("span", { class: "muted" }, `This server is ${item.address}. `,
+          item.router ? `The router is ${item.router}.` : "No router was found here.")),
+    )),
+    chosen.container && h("p", { class: "notice warn" },
+      "This looks like Docker's internal network, which other computers cannot reach. On Linux, start BootDeck with the supplied compose file. On a Mac or Windows PC, Docker cannot join your network; run BootDeck without Docker there."),
+    !chosen.container && !chosen.router && h("p", { class: "notice warn" },
+      "Computers get their address from a router. Without one on this network, they cannot start."),
+    h("p", { class: "hint" }, "The computers need a network cable to the same router. This server can use Wi-Fi, but a cable is much faster."),
+  ].filter(Boolean);
+}
+
+let networksShown = "";
+function updateNetworks(force = false) {
+  const current = JSON.stringify(state.interfaces);
+  if (current === networksShown && !force) return;
+  networksShown = current;
+  document.getElementById("networks")?.replaceChildren(...networkChoices());
+}
+
+// Step 2: systems
+
+function systemsStep() {
+  const total = h("p", { class: "total", role: "status" });
+  const update = () => {
+    const needed = state.systems
+      .filter((system) => system.download && draft.systems.includes(system.id) && system.download.state !== "ready")
+      .reduce((sum, system) => sum + system.size_mb * 1e6, 0);
+    const enough = needed * 1.3 < state.free_bytes;
+    total.className = enough ? "total" : "total notice bad";
+    total.textContent = `${plural(draft.systems.length + draft.custom.length, "system")} chosen. `
+      + (needed ? `${size(needed)} to download, ${size(state.free_bytes)} free on this server.` : "Nothing to download.")
+      + (enough ? "" : " Choose fewer systems or free up some space.");
+  };
+  update();
+  return h("div", {},
+    h("p", { class: "lead" }, "The recommended ones are already chosen. You can change this at any time."),
+    Object.entries(SECTIONS).map(([section, summary]) => h("fieldset", {},
+      h("legend", {}, section, h("small", {}, summary)),
+      h("div", { class: "cards" }, state.systems.filter((system) => system.section === section).map((system) =>
+        h("label", { class: "card" },
+          h("input", {
+            type: "checkbox", checked: draft.systems.includes(system.id),
+            onchange: (event) => {
+              draft.systems = event.target.checked
+                ? [...draft.systems, system.id] : draft.systems.filter((id) => id !== system.id);
+              if (!draft.systems.includes(draft.autostart) && draft.autostart !== "disk") draft.autostart = null;
+              update();
+            },
+          }),
+          icon(system.icon),
+          h("span", { class: "grow" },
+            h("strong", {}, system.label),
+            h("span", { class: "muted" }, system.description),
+            h("small", {}, facts(system))),
+        ))),
+      section === "Install" && h("p", { class: "hint" }, "Installers can erase a computer's disk, but only after asking the person in front of it."),
+    )),
+    customSystems(update),
+    total,
+  );
+}
+
+function facts(system) {
+  const parts = [system.download ? `${size(system.size_mb * 1e6)} on this server` : "Loads from the internet"];
+  if (system.download && system.needs_internet) parts.push("also needs internet");
+  if (system.memory_gb) parts.push(`needs ${system.memory_gb} GB of memory`);
+  return parts.join(", ");
+}
+
+function customSystems(onChange) {
+  const list = h("div", {});
+  const field = (item, name, label, placeholder) => h("label", { class: "field" }, label, h("input", {
+    type: "text", value: item[name] ?? "", placeholder, spellcheck: false, autocapitalize: "off",
+    oninput: (event) => { item[name] = event.target.value; },
+  }));
+  const draw = () => {
+    list.replaceChildren(...draft.custom.map((item, index) => h("div", { class: "custom" },
+      field(item, "label", "Name in the menu", "Company image"),
+      field(item, "kernel", "Kernel address", "http://192.168.1.5/vmlinuz"),
+      field(item, "initrd", "Initrd address (optional)", "http://192.168.1.5/initrd"),
+      field(item, "args", "Kernel options (optional)", "ip=dhcp"),
+      h("button", { type: "button", onclick: () => { draft.custom.splice(index, 1); draw(); onChange(); } }, "Remove"),
+    )));
+  };
+  draw();
+  if (draft.custom.length) open.add("custom");
+  return details("custom", "Add a system of your own",
+    h("p", { class: "muted" }, "Any Linux that starts from a kernel and an initrd on a web server."),
+    list,
+    h("button", {
+      type: "button",
+      onclick: () => {
+        if (draft.custom.length >= 9) return showError("Nine systems of your own is the most that fits.");
+        draft.custom.push({ label: "", kernel: "", initrd: "", args: "" });
+        draw();
+        onChange();
+      },
+    }, "Add a system"));
+}
+
+// Step 3: preferences
+
+function preferencesStep() {
+  const usesUbuntu = draft.systems.some((id) => id === "ubuntu" || id === "ubuntu-older");
+  const choosable = state.systems.filter((system) => draft.systems.includes(system.id) && system.section !== "Install");
+  const seconds = h("label", { class: "field", hidden: !draft.autostart }, "Seconds to wait first", h("input", {
+    type: "number", min: 3, max: 600, value: draft.autostart_s,
+    oninput: (event) => { draft.autostart_s = event.target.valueAsNumber || 0; },
+  }));
+  return h("div", {},
+    usesUbuntu && h("fieldset", {},
+      h("legend", {}, "Ubuntu login"),
+      h("p", { class: "muted" }, "For the Ubuntu that runs in memory. The user name is ubuntu."),
+      h("label", { class: "field" }, "Password", h("input", {
+        type: "text", value: draft.password, spellcheck: false, autocomplete: "off", autocapitalize: "off",
+        oninput: (event) => { draft.password = event.target.value; },
+      })),
+      h("label", { class: "check" }, h("input", {
+        type: "checkbox", checked: draft.show_password,
+        onchange: (event) => { draft.show_password = event.target.checked; },
+      }), "Show the password in the boot menu"),
+      h("p", { class: "hint" }, "Use a password you do not use anywhere else. Other devices on this network could read it."),
+      h("label", { class: "field" }, "Public SSH keys (optional)", h("textarea", {
+        rows: 3, value: draft.ssh_keys, spellcheck: false, placeholder: "ssh-ed25519 AAAA… you@laptop",
+        oninput: (event) => { draft.ssh_keys = event.target.value; },
+      })),
+      h("p", { class: "hint" }, "Add one to control the computer from your own. SSH accepts only keys, never the password."),
+    ),
+    h("fieldset", {},
+      h("legend", {}, "When the menu opens"),
+      h("label", { class: "field" }, "If nobody presses a key", h("select", {
+        onchange: (event) => { draft.autostart = event.target.value || null; seconds.hidden = !draft.autostart; },
+      },
+      h("option", { value: "", selected: !draft.autostart }, "Wait for a choice"),
+      h("option", { value: "disk", selected: draft.autostart === "disk" }, "Start from the computer's own disk"),
+      choosable.map((system) => h("option", { value: system.id, selected: draft.autostart === system.id }, `Start ${system.label}`)))),
+      seconds,
+      h("p", { class: "hint" }, "Starting from disk suits computers that always try the network first. Installers never start by themselves."),
+    ),
+  );
+}
+
+// Step 4: review
+
+function reviewStep() {
+  const network = state.interfaces.find((item) => item.name === draft.interface);
+  const chosen = state.systems.filter((system) => draft.systems.includes(system.id));
+  const needed = chosen.filter((system) => system.download && system.download.state !== "ready");
+  const autostart = draft.autostart === "disk"
+    ? "Starts from disk" : `Starts ${state.systems.find((system) => system.id === draft.autostart)?.label}`;
+  const row = (name, value, target) => [
+    h("dt", {}, name), h("dd", {}, value, " ",
+      h("button", { type: "button", class: "link", onclick: () => showStep(target), "aria-label": `Change ${name.toLowerCase()}` }, "Change")),
+  ];
+  return h("div", {},
+    h("p", { class: "lead" }, "This is the menu that computers will show."),
+    preview(chosen),
+    h("dl", {},
+      row("Network", network ? `${network.label}, ${network.address}` : "Not connected", 0),
+      row("Download", needed.length
+        ? `${plural(needed.length, "system")}, ${size(needed.reduce((sum, system) => sum + system.size_mb * 1e6, 0))}` : "Nothing", 1),
+      row("Menu", draft.autostart ? `${autostart} after ${draft.autostart_s} seconds` : "Waits for a choice", 2)),
+    h("p", { class: "hint" }, "BootDeck answers only on this network. If this server moves to another one, it stops and asks you first."),
+  );
+}
+
+/** A picture of the boot menu, with the sections working as they do on the computer. */
+function preview(chosen) {
+  const pages = ["Run", "Install", "Repair"].filter((name) => chosen.some((system) => system.section === name));
+  if (draft.custom.length) pages.push("Custom");
+  const frame = h("div", { class: "preview", "aria-label": "Preview of the boot menu" });
+  const draw = (current) => {
+    const items = current === "Custom"
+      ? draft.custom.map((item) => ({ icon: "monitor", label: item.label, description: "Added on this BootDeck server." }))
+      : chosen.filter((system) => system.section === current);
+    const first = items[0];
+    frame.replaceChildren(
+      h("div", { class: "preview-tabs" }, [...pages, "This computer", "Power"].map((name) => pages.includes(name)
+        ? h("button", { type: "button", class: name === current ? "on" : "", onclick: () => draw(name) }, name)
+        : h("span", {}, name))),
+      h("div", { class: "preview-body" },
+        h("ul", {}, items.map((item, index) => h("li", { class: index ? "" : "on" },
+          icon(item.icon), h("span", { class: "grow" }, item.label), h("small", {}, index + 1)))),
+        first && h("div", { class: "preview-panel" }, icon(first.icon), h("strong", {}, first.label), h("p", {}, first.description))),
+    );
+  };
+  draw(pages[0]);
+  return frame;
+}
+
+// The dashboard
+
+const SERVICE = {
+  starting: ["warn", "Starting…", "BootDeck is getting ready to answer computers."],
+  running: ["good", "Ready for computers", ""],
+  paused: ["warn", "Paused", "Computers cannot start from the network until you resume."],
+  wrong_network: ["bad", "Stopped on a different network", ""],
+  problem: ["bad", "Computers cannot start yet", ""],
+  setup: ["warn", "Not set up yet", ""],
+};
+
+function showDashboard() {
+  const { free_bytes, ...visible } = state;
+  const current = JSON.stringify([visible, Math.floor(Date.now() / 30000)]);
+  if (current === shown) return;
+  shown = current;
+  const focused = document.activeElement?.id;
+  const paused = state.service.state === "paused";
+  topActions.replaceChildren(
+    h("button", { class: "quiet", onclick: () => act("/api/pause", { paused: !paused }) }, paused ? "Resume" : "Pause"),
+    h("button", { class: "quiet", onclick: () => startWizard() }, "Settings"),
+  );
+  page.replaceChildren(
+    statusBanner(),
+    h("div", { class: "columns" },
+      h("div", {}, computersSection(), systemsSection()),
+      h("aside", {}, instructions())),
+    details("log", "Network log", h("pre", { class: "log" }, state.log.join("\n") || "Nothing yet.")),
+  );
+  if (focused) document.getElementById(focused)?.focus();
+}
+
+function statusBanner() {
+  const [tone, title, text] = SERVICE[state.service.state];
+  const busy = state.systems.filter((system) => ["queued", "downloading", "checking"].includes(system.download?.state)
+    && state.settings.systems.includes(system.id));
+  const running = state.service.state === "running";
+  return h("section", { class: `status ${tone}`, role: "status" },
+    h("h1", {}, title),
+    h("p", {}, state.service.problem || text || (busy.length
+      ? `${plural(busy.length, "system")} still downloading. Each one joins the menu when it is done.`
+      : "Connect a computer with a network cable and start it from the network.")),
+    state.service.state === "wrong_network" && h("button", { class: "primary", id: "accept", onclick: () => act("/api/network/accept") }, "Use this network"),
+    state.service.state === "problem" && h("button", { id: "retry", onclick: () => act("/api/pause", { paused: false }) }, "Try again"),
+    running && h("p", { class: "muted" }, `Serving on ${new URL(state.service.url).host}`),
+  );
+}
+
+const STAGE_TEXT = {
+  asked: () => "Asked to start from the network",
+  boot_file: () => "Opening the menu",
+  menu: () => "In the menu",
+  loading: (computer) => `Loading ${computer.system}`,
+  started: (computer) => `Started ${computer.system}`,
+  ready: (computer) => `${computer.system || "Ubuntu"} is ready`,
+};
+
+function ago(seconds) {
+  const passed = Math.max(0, Date.now() / 1000 - seconds);
+  if (passed < 60) return "just now";
+  if (passed < 3600) return `${Math.floor(passed / 60)} min ago`;
+  if (passed < 86400) return `${Math.floor(passed / 3600)} h ago`;
+  return new Date(seconds * 1000).toLocaleDateString();
+}
+
+function computersSection() {
+  return h("section", {}, h("h2", {}, "Computers"),
+    state.computers.length
+      ? h("ul", { class: "rows" }, state.computers.map((computer) => {
+        const reached = STAGES.indexOf(computer.stage);
+        const name = `${computer.maker} ${computer.model}`.trim() || "New computer";
+        const hardware = [computer.cpu, computer.memory && computer.memory !== "unknown" && computer.memory].filter(Boolean).join(", ");
+        return h("li", {},
+          h("div", { class: "row" },
+            h("div", { class: "grow" },
+              h("strong", {}, name),
+              h("span", { class: "muted" }, hardware || computer.mac)),
+            h("div", { class: "end" },
+              h("span", { class: computer.hint ? "bad-text" : reached >= 4 ? "good-text" : "" }, STAGE_TEXT[computer.stage](computer)),
+              h("small", {}, ago(computer.seen_at)))),
+          h("div", { class: "track", "aria-hidden": "true" }, STAGES.slice(0, 5).map((_, index) =>
+            h("i", { class: index <= reached ? (computer.hint && index === Math.min(reached, 4) ? "bad" : "on") : "" }))),
+          computer.hint && h("p", { class: "notice bad" }, computer.hint),
+          computer.stage === "ready" && computer.address && state.settings.ssh_keys.length > 0
+            && h("pre", {}, `ssh ubuntu@${computer.address}`),
+        );
+      }))
+      : h("p", { class: "empty" }, "No computer has asked to start yet. It shows up here by itself, with hints if it gets stuck."));
+}
+
+function systemsSection() {
+  const chosen = state.systems.filter((system) => state.settings.systems.includes(system.id));
+  const online = chosen.filter((system) => !system.download);
+  const leftover = state.systems.filter((system) => system.download?.version && !state.settings.systems.includes(system.id));
+  return h("section", {}, h("h2", {}, "Systems"),
+    h("ul", { class: "rows" }, chosen.filter((system) => system.download).map((system) => systemRow(system, true)),
+      state.settings.custom.map((item) => h("li", {}, h("div", { class: "row" }, icon("monitor"),
+        h("div", { class: "grow" }, h("strong", {}, item.label), h("span", { class: "muted" }, item.kernel))))),
+      online.length > 0 && h("li", {}, h("div", { class: "row" }, icon("globe"),
+        h("div", { class: "grow" }, h("strong", {}, "Loaded from the internet when chosen"),
+          h("span", { class: "muted" }, online.map((system) => system.label).join(", "))))),
+      leftover.map((system) => systemRow(system, false))));
+}
+
+function systemRow(system, inMenu) {
+  const download = system.download;
+  const button = (label, action, id = action) => h("button", {
+    class: "quiet", id: `${id}-${system.id}`, "aria-label": `${label} ${system.label}`,
+    onclick: () => act(`/api/systems/${system.id}/${action}`),
+  }, label);
+  const states = {
+    missing: ["Not downloaded", button("Download", "download")],
+    queued: ["Waiting to download", button("Cancel", "cancel")],
+    downloading: [`${size(download.done_bytes)} of ${size(download.total_bytes)}`, button("Cancel", "cancel")],
+    checking: ["Checking and unpacking", null],
+    ready: [inMenu ? `Version ${download.version}` : `Not in the menu, using ${size(system.size_mb * 1e6)}`,
+      inMenu ? button("Update", "download", "update") : button("Delete", "remove")],
+    failed: [download.error, button("Try again", "download", "again")],
+  };
+  const [text, action] = states[download.state];
+  return h("li", {},
+    h("div", { class: "row" }, icon(system.icon),
+      h("div", { class: "grow" }, h("strong", {}, system.label),
+        h("span", { class: download.state === "failed" ? "bad-text" : "muted" }, text)),
+      action),
+    download.state === "downloading" && h("progress", { max: download.total_bytes || 1, value: download.done_bytes, "aria-label": `${system.label} download` }));
+}
+
+function instructions() {
+  return h("section", { class: "guide" }, h("h2", {}, "Start a computer"),
+    h("ol", {},
+      h("li", {}, h("strong", {}, "Connect a network cable"), " to the same router. Starting over Wi-Fi does not work."),
+      h("li", {}, h("strong", {}, "Turn off Secure Boot"), " in its BIOS settings, and turn on network boot or PXE."),
+      h("li", {}, h("strong", {}, "Open the boot menu"), " while it turns on, and choose the IPv4 network entry."),
+    ),
+    h("table", {}, h("caption", {}, "Boot menu keys"),
+      h("tbody", {}, BOOT_KEYS.map(([maker, key]) => h("tr", {}, h("th", { scope: "row" }, maker), h("td", {}, key))))),
+    h("p", { class: "hint" }, "Keys differ between models. The first screen often names the right one."),
+  );
+}
+
+refresh();

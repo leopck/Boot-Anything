@@ -1,0 +1,21 @@
+# BootDeck for Linux servers. It must share the host's network: see compose.yaml.
+FROM python:3.13-slim-trixie
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends dnsmasq-base iproute2 libarchive-tools \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY LICENSE ./
+COPY bootdeck ./bootdeck
+RUN python -m compileall -q bootdeck
+
+ENV BOOTDECK_CONTAINER=1 \
+    BOOTDECK_DATA=/data \
+    PYTHONUNBUFFERED=1
+VOLUME /data
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD ["python", "-c", "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ.get('BOOTDECK_PORT', '8080') + '/health', timeout=4)"]
+
+CMD ["python", "-m", "bootdeck"]
