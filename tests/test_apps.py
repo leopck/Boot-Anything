@@ -134,8 +134,8 @@ def _compile(sources: list[Path], driver: str, folder: Path, freestanding: bool 
         # Its memory functions and exit() must not replace this computer's, which the test program
         # also runs on.
         options += [f"-D{name}=bootdeck_{name}" for name in ("malloc", "calloc", "realloc", "free", "exit", "abort")]
-    subprocess.run([COMPILER, *options, "-o", str(program), str(driver_file), *map(str, sources)], check=True,
-                   capture_output=True)
+    # Not captured, so that a failed test shows the compiler's message.
+    subprocess.run([COMPILER, *options, "-o", str(program), str(driver_file), *map(str, sources)], check=True)
     return program
 
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=dash
 # Only in test builds (linux/build.py --test-access-point): a Wi-Fi access point that
 # mac80211_hwsim simulates, bridged to the network cable, so that BootDeck Wi-Fi can be tried in
 # QEMU. The client side joins it over the simulated radio and reaches the server through the cable.

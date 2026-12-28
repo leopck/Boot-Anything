@@ -43,6 +43,7 @@ fetch_source() {
   local archive=$BUILD/src/$name.tar.gz
   local folder=$BUILD/src/$name
   [ -n "$patch" ] && folder=$folder-$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()[:12])' "$patch")
+  # shellcheck disable=SC2034 # For the app.conf that calls this.
   SOURCE_FOLDER=$folder
   [ -d "$folder" ] && return
   mkdir -p "$BUILD/src"
@@ -62,7 +63,7 @@ all_apps() {
   local folder
   for folder in */; do
     folder=${folder%/}
-    case $folder in platform|common|host|$BUILD) continue ;; esac
+    case $folder in platform|common|host|"$BUILD") continue ;; esac
     if [ -f "$folder/app.conf" ] || compgen -G "$folder/*.c" > /dev/null; then
       echo "$folder"
     fi
@@ -93,6 +94,7 @@ COMPILER=$(find_compiler)
 mkdir -p "$BUILD"
 echo '*' > "$BUILD/.gitignore"
 if [ $# -eq 0 ]; then
+  # shellcheck disable=SC2046 # One argument for each app; their folders have no spaces.
   set -- $(all_apps)
 fi
 for app in "$@"; do

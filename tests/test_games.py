@@ -23,8 +23,8 @@ LAST_DAY = 60
 
 
 def compile_program(output: Path, game: str, sources: list[Path]) -> Path:
-    subprocess.run([COMPILER, *FLAGS, "-I", str(APPS / game), *map(str, sources), "-o", str(output)],
-                   check=True, capture_output=True)
+    # Not captured, so that a failed test shows the compiler's message.
+    subprocess.run([COMPILER, *FLAGS, "-I", str(APPS / game), *map(str, sources), "-o", str(output)], check=True)
     return output
 
 

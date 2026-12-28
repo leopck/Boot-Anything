@@ -146,6 +146,7 @@ class ImageCase(Folder):
         """Start a computer the way the menu does."""
         client = self.connect(self.images.target_name(self.images.start(image_id, mac)))
         self.assertEqual(client.status, 0)
+        client.read(0, 1)  # The server counts a computer just after its login, and before its first answer.
         return client
 
     def connect(self, target):

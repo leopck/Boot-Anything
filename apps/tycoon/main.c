@@ -246,7 +246,7 @@ static void update_build(struct game *game)
 		report(game, result, done.chars);
 		if (result == RESULT_DONE)
 			game->popup = POPUP_NONE;
-		TRACE("buy", result == RESULT_DONE ? item : -(int)result);
+		TRACE("buy", result == RESULT_DONE ? (int)item : -(int)result);
 	}
 }
 

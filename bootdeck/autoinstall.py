@@ -475,8 +475,8 @@ refuse() {{
 }}
 
 serial_of() {{
-	found=$(udevadm info --query=property --name="/dev/$1" 2>/dev/null | sed -n 's/^ID_SERIAL_SHORT=//p')
-	[ -n "$found" ] || found=$(cat "$ROOT/sys/block/$1/device/serial" 2>/dev/null)
+	found=$(cat "$ROOT/sys/block/$1/device/serial" 2>/dev/null)
+	[ -n "$found" ] || found=$(udevadm info --query=property --name="/dev/$1" 2>/dev/null | sed -n 's/^ID_SERIAL_SHORT=//p')
 	echo $found
 }}
 

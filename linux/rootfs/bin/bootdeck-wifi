@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=dash
 # BootDeck's Wi-Fi client: joins the network by cable or Wi-Fi, shows the systems of a BootDeck
 # server, downloads the chosen one and starts it with kexec.
 #
@@ -103,9 +104,11 @@ handle_way_out() {
 # The folder of the running .efi file, from the variable that systemd's stub sets, as /EFI/BOOT.
 efi_folder() {
 	local variable
+	# shellcheck disable=SC2012 # The names come from the firmware's standard, not from a person.
 	variable=$(ls /sys/firmware/efi/efivars/LoaderImageIdentifier-* 2>/dev/null | head -n 1)
 	[ -n "$variable" ] || return 1
 	# Four bytes of attributes, then UTF-16 text; this keeps the ASCII part.
+	# shellcheck disable=SC1003 # A backslash, not an escaped quote.
 	dd if="$variable" bs=1 skip=4 2>/dev/null | tr -d '\000' | tr '\\' '/' | sed 's|/[^/]*$||'
 }
 
@@ -121,7 +124,7 @@ find_settings() {
 		for candidate in "$STICK$folder/$SETTINGS_NAME" "$STICK/$SETTINGS_NAME"; do
 			if [ -f "$candidate" ]; then
 				SETTINGS_FILE=$candidate
-				log "settings in $device: ${candidate#$STICK}"
+				log "settings in $device: ${candidate#"$STICK"}"
 				return 0
 			fi
 		done
@@ -164,9 +167,8 @@ save_settings() {
 # Drivers
 
 load_drivers() {
-	local round
 	# Twice, because some devices only appear when their bus driver is loaded.
-	for round in 1 2; do
+	for _ in 1 2; do
 		cat /sys/bus/*/devices/*/modalias 2>/dev/null | sort -u | xargs modprobe -a -q 2>/dev/null
 		sleep 1
 	done
@@ -457,16 +459,16 @@ systems_page() {
 
 # Downloads one file into $2, showing how far it is: url, target, label.
 download() {
-	local url total done pid
+	local url total loaded pid
 	url=$(resolve "$1")
 	total=$(jq -r --arg url "$1" '[.systems[] | (.kernel, .initrds[], .files[]) | select(.url == $url) | .bytes][0] // 0' /run/wifi.json)
 	wget -q -T 30 -O "$2" "$url" &
 	pid=$!
 	while kill -0 "$pid" 2>/dev/null; do
-		done=$(stat -c %s "$2" 2>/dev/null || echo 0)
+		loaded=$(stat -c %s "$2" 2>/dev/null || echo 0)
 		page
-		add message download "Loading $3" "$((done / 1000000)) of $((total / 1000000)) MB. Starting a system over Wi-Fi takes a while."
-		add progress "$done" "$total"
+		add message download "Loading $3" "$((loaded / 1000000)) of $((total / 1000000)) MB. Starting a system over Wi-Fi takes a while."
+		add progress "$loaded" "$total"
 		status_line
 		add nowait
 		show
@@ -515,6 +517,7 @@ start_system() {
 	if [ "$count" -gt 0 ]; then
 		# The kernel unpacks every archive it finds after the first, uncompressed ones too, but
 		# only where one starts on a multiple of four bytes; zeros in between are skipped.
+		# shellcheck disable=SC2094 # The size is read before anything is written.
 		head -c $(( (4 - $(stat -c %s "$WORK/initrd") % 4) % 4 )) /dev/zero >> "$WORK/initrd"
 		(cd "$WORK/files" && find . | sed 's|^\./||' | grep -v '^\.$' | cpio -o -H newc 2>/dev/null) >> "$WORK/initrd"
 		rm -rf "$WORK/files"
