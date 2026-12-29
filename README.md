@@ -210,7 +210,8 @@ BootDeck is young. This is what has been seen working, and what still needs peop
 
 | | In virtual PCs | On real PCs |
 |---|---|---|
-| Menu, Ubuntu, memory test, games | Yes | Not yet |
+| Menu, Ubuntu and the games | Yes | Yes, on a Lenovo Yoga 9 14IAP7 (82LU) |
+| Memory test | Yes | Not yet |
 | Windows 11 setup, and desktops with the game disk on two PCs at once | Yes | Not yet |
 | Automatic installs | Debian. Ubuntu and Fedora only have tests of their answer files | Not yet |
 | Secure Boot, with the official files and with an own key | Yes | Not yet |
