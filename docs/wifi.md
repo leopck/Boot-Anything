@@ -152,6 +152,9 @@ Go toolchain, and a newer kernel or firmware is one `--update` away.
 
 ### Test it in a virtual PC
 
+`tests/start_wifi_file.py FILE` starts a finished file, and waits until its menu is on the screen. Every
+release passes this test.
+
 `linux/build.py --test-access-point` adds a simulated access point (`mac80211_hwsim` and
 `hostapd`) called "BootDeck Test", password "correct horse battery", bridged to the virtual
 network cable. Start the file from a USB stick in QEMU with an `e1000` network adapter, and

@@ -58,9 +58,11 @@ SOURCE_DATE_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "1767225600"))  # 20
 KERNEL_PACKAGE = "linux-lts"
 STUB = "usr/lib/systemd/boot/efi/linuxx64.efi.stub"
 # Alpine's kernel turns kexec off unless told otherwise, and starting the next system is what this
-# Linux is for.
-COMMAND_LINE = "console=tty0 quiet loglevel=3 rdinit=/init kexec_load_disabled=0"
-TEST_COMMAND_LINE = "console=ttyS0 console=tty0 loglevel=6 rdinit=/init kexec_load_disabled=0"
+# Linux is for. It also leaves the firmware's logo on the screen until something prints text, which
+# hides everything that bdmenu draws; nodefer makes it take the screen over at once.
+COMMON_OPTIONS = "fbcon=nodefer rdinit=/init kexec_load_disabled=0"
+COMMAND_LINE = f"console=tty0 quiet loglevel=3 {COMMON_OPTIONS}"
+TEST_COMMAND_LINE = f"console=ttyS0 console=tty0 loglevel=6 {COMMON_OPTIONS}"
 USER_AGENT = "BootDeck (+https://github.com/leopck/bootdeck)"
 TIMEOUT_S = 60
 
