@@ -38,7 +38,10 @@ The router and Boot-Anything both answer the first broadcast. The router gives t
 | [`bootanything/prepare.py`](../bootanything/prepare.py) | The script that puts Windows on a network disk |
 | [`bootanything/hardware.py`](../bootanything/hardware.py), [`rules.py`](../bootanything/rules.py), [`wake.py`](../bootanything/wake.py), [`autoinstall.py`](../bootanything/autoinstall.py) | Hardware reports, one-time starts, wake-up and [automatic installs](fleet.md) |
 | [`bootanything/media.py`](../bootanything/media.py), [`remote.py`](../bootanything/remote.py) | The [USB stick and internet links](usb-and-internet.md) |
-| [`bootanything/secureboot.py`](../bootanything/secureboot.py), [`signedboot.py`](../bootanything/signedboot.py), [`wifi.py`](../bootanything/wifi.py) | [Secure Boot](secure-boot.md), and what the [Wi-Fi Linux](wifi.md) can start |
+| [`bootanything/secureboot.py`](../bootanything/secureboot.py), [`signedboot.py`](../bootanything/signedboot.py), [`wifi.py`](../bootanything/wifi.py) | [Secure Boot](secure-boot.md), and what the [small Linux](wifi.md) can start |
+| [`bootanything/cloud.py`](../bootanything/cloud.py) | Fills [your cloud](cloud.md) with systems |
+| [`bootanything/pc_report.py`](../bootanything/pc_report.py) | The [PC report](fleet.md#pc-report) to print or share |
+| [`bootanything/mcp.py`](../bootanything/mcp.py), [`ai_tools.py`](../bootanything/ai_tools.py), [`mcp_stdio.py`](../bootanything/mcp_stdio.py) | What [AI assistants](ai-assistants.md) can read and do |
 | [`bootanything/games.py`](../bootanything/games.py) | Finds the files that the games need |
 | [`bootanything/network.py`](../bootanything/network.py) | Finds network interfaces on Linux and macOS |
 | [`bootanything/computers.py`](../bootanything/computers.py) | Follows each computer and writes the hints |
@@ -46,7 +49,7 @@ The router and Boot-Anything both answer the first broadcast. The router gives t
 | [`bootanything/web/`](../bootanything/web) | The website, without a build step |
 | [`ipxe/`](../ipxe) | The graphical menu: a patch for iPXE, the drawing code, the hardware report, fonts and icons |
 | [`apps/`](../apps) | The [games](apps.md), and the small platform that runs them without an operating system |
-| [`linux/`](../linux) | Builds the one-file Linux for Wi-Fi |
+| [`linux/`](../linux) | Builds the small Linux of [the stick](stick.md), and the browser |
 
 ## How the dashboard follows a computer
 

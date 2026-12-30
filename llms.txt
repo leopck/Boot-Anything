@@ -1,0 +1,40 @@
+# Boot-Anything
+
+> Boot-Anything turns a Linux computer or a Mac into a server that starts other PCs over the network: live Linux, installers, repair tools, games without an operating system, and Windows 11 from a disk on the server that many PCs share. It is set up in a browser and runs on Python 3.9 to 3.14 without extra packages. Free software under GPL-2.0-or-later.
+
+What it does:
+
+- Starts UEFI and BIOS PCs from the network next to an existing router, without changing the router. PCs without network boot can start from a small USB stick or a typed web address, and PCs elsewhere over the internet with a private link.
+- Makes a USB stick that opens a current Firefox on a PC without starting its own system, joins Wi-Fi, and loads Linux from the server or from the person's own OneDrive or Google Drive. The cloud part waits for the project's registration at both services.
+- Shows each PC on a dashboard as it starts, with hints when it gets stuck, a hardware report with disk health, wake-on-LAN, one-time starts, and automatic installs of Ubuntu, Debian or Fedora by rules that are off until turned on.
+- Lets AI assistants read the PCs, their hardware and start progress over the Model Context Protocol at `/mcp`, and, with a second switch, wake PCs and start harmless systems once. Off by default, with its own token.
+
+What it does not do:
+
+- It is not a DHCP server: the router keeps giving out addresses. It answers only on the network chosen at setup.
+- It does not manage PCs once their own system runs, and it has no agent on them.
+- It is made for trusted networks: the dashboard and boot files use plain HTTP, and the files for starting PCs are open to the whole network.
+- AI assistants cannot install systems, erase or change disks, change images or settings, or see passwords, keys, links or logs.
+- It has been tested on one model of real PC so far; most features are tested in virtual PCs.
+
+## Guides
+
+- [README](https://raw.githubusercontent.com/leopck/Boot-Anything/main/README.md): what it does, quick start, security, questions
+- [Windows 11](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/windows.md): install Windows 11 from the network
+- [Desktops](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/desktops.md): one Windows on the server that many PCs run, fresh at every start
+- [Many computers](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/fleet.md): hardware reports, wake-on-LAN, one-time starts, automatic installs
+- [AI assistants](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/ai-assistants.md): the MCP tools, set-up for Claude, ChatGPT and Cursor, and what they may never do
+- [USB and internet](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/usb-and-internet.md): start from a stick, the PC's own disk, or the internet
+- [The stick](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/stick.md): browser, cloud and Wi-Fi from one USB stick
+- [Browser](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/browser.md): what the browser on the stick can and cannot do
+- [Wi-Fi](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/wifi.md): start over Wi-Fi
+- [Cloud](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/cloud.md): start systems from your own OneDrive or Google Drive
+- [Secure Boot](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/secure-boot.md): keep Secure Boot on
+- [Games](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/apps.md): the games, and how to add your own
+- [Troubleshooting](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/troubleshooting.md): what to do when a PC does not start
+
+## Code
+
+- [How it works](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/how-it-works.md): each part of the code, and how to add a system
+- [How fast a PC starts](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/fast-start.md): measured start times
+- [Source on GitHub](https://github.com/leopck/Boot-Anything)

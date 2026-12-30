@@ -2,19 +2,22 @@
 
 # Boot-Anything
 
-**Start any PC over the network: Linux, Windows, repair tools, even games.<br>No USB sticks, and no changes to your router.**
+**Boot any PC: from your network, from one USB stick, or from your own cloud.<br>Linux, diskless Windows 11, a web browser, repair tools, even games.**
 
 [![Test](https://github.com/leopck/Boot-Anything/actions/workflows/test.yml/badge.svg)](https://github.com/leopck/Boot-Anything/actions/workflows/test.yml) ![Python 3.9 to 3.14, no packages needed](https://img.shields.io/badge/Python-3.9%20to%203.14-f4a259) ![Server: Linux or macOS](https://img.shields.io/badge/Server-Linux%20or%20macOS-f4a259) [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-f4a259)](LICENSE)
 
-[Quick start](#quick-start) · [What it can do](#what-it-can-do) · [How it works](#how-it-works) · [Guides](#guides) · [Questions](#questions)
+[Quick start](#quick-start) · [The stick](#one-stick-for-every-pc) · [What it can do](#what-it-can-do) · [How it works](#how-it-works) · [Guides](#guides) · [Questions](#questions)
 
 ![Moving through Boot-Anything's boot menu on a PC: desktops, live systems, installers, repair tools and games](docs/images/menu.gif)
 
 </div>
 
-Boot-Anything turns one computer in your home, workshop or classroom into a boot server. Every other PC on the same network can then start from it: turn the PC on, choose **network boot**, and this menu appears. Nothing has to be installed on the PC, and its own disk stays as it is until you choose something that changes it.
+Boot-Anything starts PCs without using what is on their disks. There are two ways to use it:
 
-You set it up in a browser, in four steps. After that, a dashboard shows every PC as it starts, and says what to try when one gets stuck.
+- **From your network.** One computer in your home, workshop or classroom becomes a boot server. Turn on any other PC, choose **network boot**, and this menu appears. You set it up in a browser, in four steps, and a dashboard shows every PC as it starts.
+- **From a stick.** One USB stick opens a [web browser on any PC](#one-stick-for-every-pc), or loads a system from your own OneDrive or Google Drive. It needs no server.
+
+Nothing has to be installed on the PC, and its own disk stays as it is until you choose something that changes it.
 
 ## See it work
 
@@ -24,11 +27,30 @@ A PC is turned on and starts Ubuntu from the server. Below its screen, the dashb
 
 <sub>Recorded from a virtual PC, and sped up. The other recordings on this page were made the same way, or come from the games themselves.</sub>
 
+## One stick for every PC
+
+![The stick's home menu, then Firefox running from it](docs/images/stick.gif)
+
+After the PC's own firmware is done, the menu takes 0.6 seconds, and the browser 3.5 seconds ([measured](docs/fast-start.md) in a virtual PC with two processor cores; no real PC has been timed yet). From there:
+
+- **Browse the web** with a current Firefox. It runs from the stick, and forgets everything when you close it.
+- **Start from your cloud.** The PC shows a code, you approve it on your phone, and it loads the systems that you keep in your OneDrive or Google Drive.
+- **Start from your server** at home, also over Wi-Fi.
+
+[Download the stick](https://github.com/leopck/Boot-Anything/releases/latest/download/boot-anything-stick.img) (555 MB) and write it to a USB stick with [balenaEtcher](https://etcher.balena.io), or let your server make one that already knows its address. Turn off Secure Boot first.
+
+> [!NOTE]
+> Starting from OneDrive or Google Drive is built and tested against a stand-in, but Boot-Anything is not registered with Microsoft and Google yet. Until then, the stick says **Not set up yet** there.
+
+<sub>The recording is shortened. The page is <a href="https://en.wikipedia.org/wiki/Moon">Moon</a> from Wikipedia, by its authors, under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; the picture of the Moon is by Gregory H. Revera, <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</sub>
+
+[Guide to the stick](docs/stick.md) · [The browser](docs/browser.md) · [Your cloud](docs/cloud.md)
+
 ## What it can do
 
 | In the menu | What you get |
 |---|---|
-| **Run** | Ubuntu, a Debian desktop or Alpine Linux in memory. Nothing is installed. |
+| **Run** | Ubuntu, a Debian desktop, Alpine Linux or a [web browser](docs/browser.md) in memory. Nothing is installed. |
 | **Repair** | Test the memory, rescue files, change partitions, copy disks. |
 | **Install** | Ubuntu, Debian, Fedora, Arch, openSUSE and [Windows 11](docs/windows.md), or [by itself](docs/fleet.md#automatic-installs) by model or serial number. |
 | **Desktops** | [One Windows 11 on the server](docs/desktops.md) that many PCs run at once, fresh at every start. |
@@ -70,22 +92,39 @@ These run directly on the PC's firmware and load in seconds. Leave one, and you 
 
 UEFI PCs report their memory modules, disks, serial numbers and disk health each time they open the menu. Boot-Anything remembers the last report and warns when something is missing. From the same page you can wake a PC, or choose what it starts next, once.
 
+**Save PC report** turns this into one page to print or share when you sell, buy or repair a PC. Serial numbers stay out unless you include them, and it says plainly what was not tested.
+
 [Guide to many computers](docs/fleet.md)
+
+### Ask your AI assistant about your PCs
+
+Claude, ChatGPT, Cursor and other assistants can connect to your server through the Model Context Protocol (MCP), and answer questions such as:
+
+- *Which PC in the classroom did not start this morning, and why?*
+- *Which disks are wearing out?*
+- *Run the memory test on the PC in the corner tonight.*
+
+It is off until you switch it on, and has its own token. Assistants can never install a system, erase a disk or see your passwords.
+
+[Guide to AI assistants](docs/ai-assistants.md)
 
 ### Almost any way in
 
 | Your PC | How it starts |
 |---|---|
 | Has a network cable and network boot | From its boot menu. Nothing to prepare. |
-| Cannot start from the network | From a [USB stick](docs/usb-and-internet.md#make-a-usb-stick), which the dashboard makes for you |
+| Has only Wi-Fi, or no server near it | From the [Boot-Anything stick](docs/stick.md), with the browser, your cloud and your server |
+| Cannot start from the network | From a [small stick](docs/usb-and-internet.md#make-a-usb-stick) that opens the same menu as network boot |
+| Can open a web address (UEFI HTTP Boot) | From [an address that you type](docs/usb-and-internet.md#start-from-a-web-address-on-your-network). The server then needs no administrator rights |
 | Should always show Boot-Anything | From [its own disk](docs/usb-and-internet.md#add-boot-anything-to-the-pcs-own-disk), as one more entry in its boot menu |
-| Has only Wi-Fi | With [a small Linux on a stick](docs/wifi.md) that joins your Wi-Fi |
 | Is somewhere else | [Over the internet](docs/usb-and-internet.md#reach-boot-anything-over-the-internet), with a private link for each place |
 | Must keep Secure Boot on | With [iPXE's officially signed files](docs/secure-boot.md), or a key of your own |
 
 ## Quick start
 
-You need a Linux computer or a Mac that stays on while PCs start, and a network cable for each PC.
+Only want the stick? [Download it](#one-stick-for-every-pc); you need nothing else.
+
+For the server, you need a Linux computer or a Mac that stays on while PCs start, and a network cable for each PC.
 
 ### With Docker, on Linux
 
@@ -119,7 +158,7 @@ cd Boot-Anything
 ./start.sh
 ```
 
-The setup opens in your browser. Boot-Anything asks for your password in the terminal when network boot starts, because answering computers that have no address yet needs administrator rights.
+The setup opens in your browser. Boot-Anything asks for your password in the terminal when network boot starts, because answering computers that have no address yet needs administrator rights. To run it without, choose **PCs open a web address** in the first step.
 
 ### Four steps in the browser
 
@@ -137,7 +176,9 @@ Boot-Anything then downloads what you chose, checks it, and is ready. You can ch
 2. **Turn off Secure Boot** in the BIOS settings, and turn on network boot, also called PXE. To leave Secure Boot on, see [Secure Boot](docs/secure-boot.md).
 3. **Open the boot menu** while the PC turns on, often with F12, and choose the network entry for **IPv4**.
 
-![The dashboard, with two computers that run Windows from the server](docs/images/dashboard.png)
+![The dashboard, with three computers that started Ubuntu, the web browser and the memory test](docs/images/dashboard.png)
+
+<sub>Shown with example data.</sub>
 
 ## How it works
 
@@ -193,7 +234,7 @@ The Windows image is never copied and never changed while PCs run. Each PC reads
 | Section | Systems | Loads from |
 |---|---|---|
 | **Desktops** | [Your own Windows 11](docs/desktops.md), shared by many PCs | Your server |
-| **Run** | Ubuntu 26.04, Debian desktop, Alpine Linux | Your server |
+| **Run** | Ubuntu 26.04, Debian desktop, Alpine Linux, web browser | Your server |
 | **Install** | Ubuntu Server, Debian, Fedora, Arch Linux, openSUSE, and many more through [netboot.xyz](https://netboot.xyz) | The internet; Arch starts from your server |
 | **Install** | [Windows 11](docs/windows.md), from Microsoft's ISO | Your server |
 | **Repair** | Memtest86+, SystemRescue, GParted, Clonezilla, Ubuntu 24.04 | Your server |
@@ -215,7 +256,10 @@ Boot-Anything is young. This is what has been seen working, and what still needs
 | Windows 11 setup, and desktops with the game disk on two PCs at once | Yes | Not yet |
 | Automatic installs | Debian. Ubuntu and Fedora only have tests of their answer files | Not yet |
 | Secure Boot, with the official files and with an own key | Yes | Not yet |
-| Wi-Fi | Ubuntu, with a simulated Wi-Fi card | Not yet |
+| The stick: menu, browser, and Ubuntu from a server over Wi-Fi | Yes, with a simulated Wi-Fi card | Not yet |
+| Ubuntu from the cloud | With a stand-in for OneDrive and Google Drive | Not yet |
+| Start from a web address | Yes | Not yet |
+| AI assistants | With the official Python SDK and the MCP Inspector | |
 
 Did it work on yours, or not? [Tell me](https://github.com/leopck/Boot-Anything/issues), with the model of the PC.
 
@@ -237,8 +281,10 @@ More in [Troubleshooting](docs/troubleshooting.md).
 | Install Windows 11 from the network | [Windows](docs/windows.md) |
 | Run a room of PCs from one Windows | [Desktops](docs/desktops.md) |
 | Check hardware, wake PCs, install automatically | [Many computers](docs/fleet.md) |
-| Start from a stick, a disk or the internet | [USB and internet](docs/usb-and-internet.md) |
-| Start over Wi-Fi | [Wi-Fi](docs/wifi.md) |
+| Use the stick: browser, cloud, Wi-Fi | [The stick](docs/stick.md), [browser](docs/browser.md), [cloud](docs/cloud.md), [Wi-Fi](docs/wifi.md) |
+| Start faster | [Fast start](docs/fast-start.md) |
+| Start from a small stick, a web address, the PC's disk or the internet | [USB and internet](docs/usb-and-internet.md) |
+| Ask an AI assistant about my PCs | [AI assistants](docs/ai-assistants.md) |
 | Keep Secure Boot on | [Secure Boot](docs/secure-boot.md) |
 | Play, or add my own games | [Games](docs/apps.md) |
 | Find out why something does not work | [Troubleshooting](docs/troubleshooting.md) |
@@ -254,6 +300,8 @@ Boot-Anything is made for networks that you trust. Ask before you use it at work
 - **Desktops travel over the network without encryption.** A PC gets its disks only when it asks from its own network address.
 - **Serial numbers** of your PCs travel over your network at every start.
 - **Internet links** open only what a distant PC needs, never the website. Whoever has a link sees the Ubuntu password.
+- **AI assistants** use their own token, and only from your network. They cannot install, erase or change anything on a disk.
+- **The stick** checks the browser and its drivers against checksums while it reads them. Anyone who can write to the stick could still replace all of it, so keep it like a key.
 - **On another network, Boot-Anything stops** and asks first, so a laptop that serves at home never answers PCs in an office.
 
 ## Questions
@@ -267,7 +315,7 @@ Not by itself. Live systems, repair tools and desktops run without the PC's disk
 <details>
 <summary><b>Does the PC need an internet connection?</b></summary>
 
-Not for what is stored on your server: desktops, Ubuntu, the Debian desktop, repair tools, Windows setup and games. Alpine Linux and the Linux installers load from the internet.
+Not for what is stored on your server: desktops, Ubuntu, the Debian desktop, repair tools, Windows setup and games. Alpine Linux and the Linux installers load from the internet, and so do websites in the browser.
 </details>
 
 <details>
@@ -315,7 +363,7 @@ Settings, systems and images are in the `data` folder. Back it up, or delete it 
 | [`bootanything/`](bootanything) | The server and its website: Python without packages, and plain JavaScript |
 | [`ipxe/`](ipxe) | The graphical menu and the hardware report, as a patch for [iPXE](https://ipxe.org) |
 | [`apps/`](apps) | The games, and the small platform that runs them on UEFI |
-| [`linux/`](linux) | The one-file Linux for Wi-Fi |
+| [`linux/`](linux) | The small Linux of the stick, with the browser |
 | [`tests/`](tests) | Fast tests, and one that starts a virtual PC through the Docker image |
 
 ```bash
@@ -323,9 +371,9 @@ python3 -m unittest discover tests                 # fast tests
 docker build -t boot-anything . && sudo tests/boot.sh   # starts a virtual PC, on Linux
 ipxe/build.sh    # rebuilds the boot menu's iPXE
 apps/build.sh    # rebuilds the games
-linux/build.py   # builds the Linux for Wi-Fi
+linux/browser.py && linux/build.py --images linux/out/browser.img && linux/stick.py   # builds the stick
 ```
 
 ## License
 
-[GPL-2.0-or-later](LICENSE), like iPXE. [Doom](apps/README.md) and the Game Boy build on other projects with licenses of their own, and the [pictures of their games](bootanything/boot/README.md) belong to those projects. The [Figtree](ipxe/fonts/Figtree-OFL.txt) and [JetBrains Mono](ipxe/fonts/JetBrainsMono-OFL.txt) fonts use the SIL Open Font License. Logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Boot-Anything is not affiliated with the projects it starts.
+[GPL-2.0-or-later](LICENSE), like iPXE. [Doom](apps/README.md) and the Game Boy build on other projects with licenses of their own, and the [pictures of their games](bootanything/boot/README.md) belong to those projects. The [Figtree](ipxe/fonts/Figtree-OFL.txt) and [JetBrains Mono](ipxe/fonts/JetBrainsMono-OFL.txt) fonts use the SIL Open Font License. The stick contains Linux, Firefox and other packages from [Alpine Linux](https://alpinelinux.org), each under its own license; the list is on the stick. Logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Boot-Anything is not affiliated with the projects it starts.
