@@ -8,6 +8,8 @@ PAGE=/run/page
 STICK=/run/stick
 WPA_CONTROL=/run/wpa_supplicant
 LINK_POLLS=30
+# A USB network adapter takes a moment to appear, and its link some seconds to come up.
+NETWORK_BOOT_LINK_POLLS=200
 DISK_POLLS=40
 # Alpine's kernel has no "ascii" character set, which FAT would use by default.
 FAT_OPTIONS="iocharset=iso8859-1,codepage=437"
@@ -192,10 +194,15 @@ load_drivers() {
 	mv /run/aliases /run/probed
 }
 
+# iPXE loaded this Linux over a cable, and supplies the server and the first page itself.
+is_network_boot() {
+	grep -q 'boot-anything.server=' /proc/cmdline
+}
+
 wait_for_settings() {
 	local path poll=0
-	# iPXE supplies the server and the first page itself. Do not search local disks.
-	grep -q 'boot-anything.server=' /proc/cmdline && return 0
+	# Do not search local disks.
+	is_network_boot && return 0
 	modprobe -q efivarfs && mount -t efivarfs efivarfs /sys/firmware/efi/efivars
 	path=$(efi_path)
 	[ -n "$path" ] || path=/EFI/BOOT/BOOTX64.EFI
@@ -263,13 +270,21 @@ get_address() {
 # A cable
 
 connect_cable() {
-	local name poll=0 names carrier
-	names=$(wired_interfaces)
-	[ -n "$names" ] || return 1
-	for name in $names; do ip link set "$name" up; done
-	while [ "$poll" -lt "$LINK_POLLS" ]; do
+	local name poll=0 polls=$LINK_POLLS names carrier network_boot=""
+	if is_network_boot; then
+		network_boot=yes
+		polls=$NETWORK_BOOT_LINK_POLLS
+	fi
+	while [ "$poll" -lt "$polls" ]; do
+		[ -z "$network_boot" ] || load_drivers
+		names=$(wired_interfaces)
+		[ -n "$names$network_boot" ] || return 1
 		for name in $names; do
-			read -r carrier < "/sys/class/net/$name/carrier" || continue
+			# The carrier cannot be read until the interface is up.
+			if ! read -r carrier 2>/dev/null < "/sys/class/net/$name/carrier"; then
+				ip link set "$name" up
+				continue
+			fi
 			[ "$carrier" = 1 ] || continue
 			if get_address "$name"; then
 				INTERFACE=$name
