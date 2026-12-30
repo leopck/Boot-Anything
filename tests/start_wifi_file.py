@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Start the one-file Linux for Wi-Fi in a virtual PC, and wait until its menu is on the screen.
 
-    tests/start_wifi_file.py linux/out/bootdeck-wifi.efi
+    tests/start_wifi_file.py linux/out/boot-anything-wifi.efi
 
-The virtual PC has a network cable and no BootDeck server. Needs qemu-system-x86_64, OVMF and Pillow.
+The virtual PC has a network cable and no Boot-Anything server. Needs qemu-system-x86_64, OVMF and Pillow.
 """
 
 from __future__ import annotations

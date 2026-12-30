@@ -10,7 +10,7 @@
 #include "efi_platform.h"
 #include "scan.h"
 
-struct bootdeck_file {
+struct boot_anything_file {
 	const uint8_t *data;
 	size_t size;
 	size_t position;

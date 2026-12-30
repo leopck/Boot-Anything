@@ -1,0 +1,52 @@
+#!/bin/sh
+# shellcheck shell=dash
+# Only in test builds (linux/build.py --test-access-point): a Wi-Fi access point that
+# mac80211_hwsim simulates, bridged to the network cable, so that Boot-Anything Wi-Fi can be tried in
+# QEMU. The client side joins it over the simulated radio and reaches the server through the cable.
+
+SSID="Boot-Anything Test"
+PASSWORD="correct horse battery"
+# WPA2 and WPA3 together; "SAE" alone with ieee80211w=2 tests WPA3 only.
+KEY_MANAGEMENT=$(sed -n 's/.*bootanything.test_ap=\([A-Z0-9-]*\).*/\1/p' /proc/cmdline)
+
+modprobe mac80211_hwsim radios=2
+modprobe bridge
+second=0
+# The network adapter's driver loads once the bus driver below it has.
+while [ ! -e /sys/class/net/eth0 ] && [ "$second" -lt 30 ]; do
+	cat /sys/bus/*/devices/*/modalias | sort -u | xargs modprobe -a -q 2>/dev/null
+	sleep 1
+	second=$((second + 1))
+done
+ip link set eth0 up
+if [ "$KEY_MANAGEMENT" = SAE ]; then
+	management="SAE"; protection=2
+else
+	management="WPA-PSK SAE"; protection=1
+fi
+cat > /run/hostapd.conf <<EOF
+interface=wlan1
+bridge=br0
+driver=nl80211
+ssid=$SSID
+hw_mode=g
+channel=6
+wpa=2
+wpa_key_mgmt=$management
+rsn_pairwise=CCMP
+wpa_passphrase=$PASSWORD
+ieee80211w=$protection
+EOF
+# hostapd makes the bridge and puts the radio in it; the cable joins it afterwards.
+hostapd -B /run/hostapd.conf > /dev/ttyS0 2>&1
+second=0
+until [ -e /sys/class/net/eth0/master ] || [ "$second" -ge 30 ]; do
+	brctl addif br0 eth0 2>/dev/null
+	sleep 1
+	second=$((second + 1))
+done
+ip link set br0 up
+echo "boot-anything-test-ap: access point \"$SSID\" ($management) on wlan1, bridged to eth0" > /dev/ttyS0
+# The client's log and a shell, for following a test on the serial port.
+tail -F /run/boot-anything-wifi.log > /dev/ttyS0 2>/dev/null &
+setsid sh -c 'exec sh < /dev/ttyS0 > /dev/ttyS0 2>&1' &

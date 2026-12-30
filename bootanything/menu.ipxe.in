@@ -1,0 +1,196 @@
+#!ipxe
+# Boot-Anything's boot menu. bootanything/menu.py fills in the lines that start with @, and autoexec.ipxe
+# sets ${base} to this server's URL before loading it.
+#
+# Each section page lists its items and then goes to :show, which adds the section row and the
+# status line. An item is
+#
+#   item --key K ICON_name Label${t}Description${f}Fact${v}Value${f}Fact${v}Value
+#
+# where ICON is one of the icons in ipxe/assets.py. The iPXE built by ipxe/build.sh draws this
+# as a graphical menu; any other iPXE shows the same menu as plain text.
+
+set space:hex 20
+set space ${space:string}
+set tab:hex 09
+set tab ${tab:string}
+
+# The address names the computer that is booting, so that the server can tell who asks.
+set files ${base}/from/${netX/mac:hexhyp}/systems
+set seed ${base}/from/${netX/mac:hexhyp}/seed
+
+# Total memory: the SMBIOS size of module N, read as a big-endian number, counts 256 MB units.
+set units:int32 0
+set slot:int32 0
+:next_slot
+isset ${smbios/${slot}.17.12.2:int16} && inc units ${smbios/${slot}.17.12.2:int16} ||
+inc slot
+iseq ${slot} 8 || goto next_slot
+set memory unknown
+iseq ${units} 8 && set memory 2 GB ||
+iseq ${units} 16 && set memory 4 GB ||
+iseq ${units} 24 && set memory 6 GB ||
+iseq ${units} 32 && set memory 8 GB ||
+iseq ${units} 48 && set memory 12 GB ||
+iseq ${units} 64 && set memory 16 GB ||
+iseq ${units} 80 && set memory 20 GB ||
+iseq ${units} 96 && set memory 24 GB ||
+iseq ${units} 128 && set memory 32 GB ||
+iseq ${units} 160 && set memory 40 GB ||
+iseq ${units} 192 && set memory 48 GB ||
+iseq ${units} 256 && set memory 64 GB ||
+
+# Puts this computer on the server's dashboard.
+imgfetch --timeout 3000 --name report ${base}/from/${netX/mac:hexhyp}/report?maker=${manufacturer:uristring}&model=${product:uristring}&cpu=${cpumodel:uristring}&memory=${memory:uristring}&firmware=${platform} && imgfree report ||
+
+set internet Not checked yet
+@start
+
+:theme
+# The officially signed iPXE can show pictures, but not this menu's graphics.
+isset ${signed} && goto plain ||
+console --x 1024 --y 768 --left 80 --right 64 --top 64 --bottom 56 --picture ${base}/menu.png && goto graphical || goto plain
+:graphical
+set t ${tab}
+set f ${tab}
+set v ${tab}
+goto colours
+:plain
+set t ${space}-${space}
+set f ${space}|${space}
+set v :${space}
+:colours
+colour --rgb 0xece9e2 7 ||
+cpair --foreground 7 --background 9 0 ||
+goto ${page}
+
+@sections
+
+:tab_computer
+set page computer
+:computer
+menu This computer
+item --gap Make${tab}${manufacturer}
+item --gap Model${tab}${product}
+item --gap Serial${tab}${serial}
+item --gap BIOS${tab}${smbios/0.5.0} (${smbios/0.8.0})
+item --gap Processor${tab}${cpumodel}
+item --gap Memory${tab}${memory}
+item --gap Network${tab}${netX/mac}
+item --gap Address${tab}${netX/ip}
+item --gap Router${tab}${netX/gateway}
+item --gap Internet${tab}${internet}
+item --gap ${space}
+item --key 1 globe_check Check the internet connection${t}Installers and some systems load from the internet. This tests whether this computer gets there.
+goto show
+
+:tab_power
+set page power
+:power
+menu Power
+item --key 1 disk_start Start from disk${t}Leaves this menu and starts whatever is installed on this computer.
+item --key 2 restart_now Restart${t}Restarts this computer.
+item --key 3 power_off Shut down${t}Turns this computer off.
+item --key 4 sliders_bios BIOS settings${t}Restarts straight into the firmware setup screen, for boot order, Secure Boot and similar.
+item --key 5 shell_ipxe iPXE commands${t}For typing iPXE commands yourself. Type exit to come back here.
+goto show
+
+:show
+@tabs
+item tab_computer This computer
+item tab_power Power
+item --gap ${manufacturer} ${product}${t}${memory}${t}${netX/ip}
+# The countdown belongs to the first page only.
+set wait ${timeout}
+set timeout 0
+choose --timeout ${wait} --default ${default} choice || goto ${page}
+goto ${choice}
+
+:question_freeze
+menu If a system freezes
+@freeze
+item back_repair Back
+choose choice || goto repair
+goto ${choice}
+:back_repair
+goto repair
+
+# Systems
+
+@systems
+
+# Starting them
+
+:start_linux
+imgfree
+echo Loading ${name}
+echo This can take a few minutes over Wi-Fi or a slow connection.
+echo
+# The server sees no downloads from systems that come from elsewhere, so tell it.
+isset ${elsewhere} && imgfetch --timeout 3000 --name note ${base}/from/${netX/mac:hexhyp}/started?name=${name:uristring} && imgfree note ||
+isset ${initrd} && set load initrd=initrd || clear load
+kernel ${kernel} ${load} ${args} || goto failed
+isset ${initrd} || goto start_shim
+initrd --name initrd ${initrd} || goto failed
+# With Secure Boot on, a kernel starts only through the shim of its own distribution.
+:start_shim
+isset ${shim} || goto hand_over
+shim ${shim} || goto failed
+goto hand_over
+
+:start_memtest
+imgfree
+echo Loading ${name}
+kernel ${files}/memtest/memtest86plus ${args} || goto failed
+goto hand_over
+
+# Everything is in memory now. Give the next system a plain screen instead of the menu's graphics
+# mode, and close the network adapter while the firmware can still do it: iPXE leaves it running
+# otherwise, and some laptops with USB network adapters then freeze as the system starts.
+:hand_over
+console ||
+# With Secure Boot on, the shim needs the adapter until the end.
+iseq ${efi/SecureBoot} 01 || ifclose
+echo Files loaded, starting ${name}
+boot || goto failed
+
+:globe_check
+echo Checking the internet connection
+imgfetch --timeout 8000 --name check http://boot.netboot.xyz/version.ipxe && set internet Connected || set internet No connection
+imgfree check ||
+goto computer
+
+# autoexec.ipxe tells the firmware to try its next boot device when this script succeeds.
+:disk_start
+console ||
+exit 0
+
+:sliders_bios
+reboot --setup || goto failed
+
+:restart_now
+reboot || goto failed
+
+:power_off
+poweroff || goto failed
+
+:shell_ipxe
+console ||
+echo Type "exit" to return to the menu.
+shell
+goto theme
+
+:needs_uefi
+echo
+echo This needs a computer that starts with UEFI. This one uses the older BIOS way.
+prompt Press any key to return to the menu. ||
+goto theme
+
+:failed
+echo
+echo That did not work: ${errno}
+# :hand_over may have closed the network adapter, and the menu needs it.
+ifopen ||
+prompt Press any key to return to the menu. ||
+imgfree
+goto theme

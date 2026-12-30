@@ -1,5 +1,5 @@
-#ifndef BOOTDECK_STRINGS_H
-#define BOOTDECK_STRINGS_H
+#ifndef BOOT_ANYTHING_STRINGS_H
+#define BOOT_ANYTHING_STRINGS_H
 
 #include <stddef.h>
 

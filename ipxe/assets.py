@@ -25,7 +25,7 @@ PRINTABLE = range(0x20, 0x7F)
 # Menu glyphs are drawn this much larger and then shrunk, which avoids snapping to whole pixels.
 ENLARGEMENT = 8
 
-# The same colours as bootdeck/web/style.css.
+# The same colours as bootanything/web/style.css.
 PALETTE = {
     "background": 0x0E1214,
     "panel": 0x151B1E,
@@ -108,7 +108,7 @@ ICON_TEMPLATE = (
 )
 MONITOR = '<rect x="3" y="4" width="18" height="12.500" rx="2"/><path d="M9 20.500h6M12 16.500v4"/>'
 POWER = '<path d="M12 3v8.500M7.300 6.200a7.800 7.800 0 1 0 9.400 0"/>'
-# An item in bootdeck/menu.ipxe.in named "chip_memtest" gets the icon "chip".
+# An item in bootanything/menu.ipxe.in named "chip_memtest" gets the icon "chip".
 ICONS = {
     "lifebuoy": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.700"/>'
     '<path d="M5.700 5.700l3.700 3.700M18.300 5.700l-3.700 3.700M5.700 18.300l3.700-3.700M18.300 18.300l-3.700-3.700"/>',

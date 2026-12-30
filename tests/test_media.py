@@ -9,7 +9,7 @@ import unittest
 import uuid
 import zlib
 
-from bootdeck import media
+from bootanything import media
 
 SECTOR = media.SECTOR_BYTES
 ESP = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
@@ -149,9 +149,9 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(free_in_summary, sum(1 for value in table[2:clusters + 2] if value == 0))
 
     def test_similar_long_names_in_a_folder_that_spans_clusters_stay_apart(self):
-        files = {f"EFI/BootDeck/autoexec-{number:02}.ipxe": f"script {number}".encode() for number in range(30)}
+        files = {f"EFI/Boot-Anything/autoexec-{number:02}.ipxe": f"script {number}".encode() for number in range(30)}
         reader = Fat32Reader(partition_of(make_image(files)))
-        folder = reader.entries(reader.entries(reader.root)["EFI"][1])["BootDeck"][1]
+        folder = reader.entries(reader.entries(reader.root)["EFI"][1])["Boot-Anything"][1]
         self.assertGreater(len(reader.chain(folder)), 1)
         for path, content in files.items():
             self.assertEqual(reader.read(path), content)
@@ -170,9 +170,9 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(script.count("chain --timeout"), 2)
 
     def test_sticks_for_elsewhere_never_follow_a_proxy_answer(self):
-        script = media.render_autoexec(media.Servers(("https://bootdeck.example.ts.net/remote/abc/boot",)), "Office")
+        script = media.render_autoexec(media.Servers(("https://boot-anything.example.ts.net/remote/abc/boot",)), "Office")
         self.assertNotIn("proxydhcp", script)
-        self.assertIn("set base https://bootdeck.example.ts.net/remote/abc/boot", script)
+        self.assertIn("set base https://boot-anything.example.ts.net/remote/abc/boot", script)
 
     def test_every_goto_leads_to_a_label(self):
         script = media.render_autoexec(media.Servers(("http://10.0.0.2:8080/boot",), port=8080), "Home")

@@ -253,7 +253,7 @@ def billboard() -> Image.Image:
         + '<rect x="6" y="6" width="244" height="108" rx="10" fill="#151b1e" stroke="#f2a65a" stroke-width="6"/>'
         + '<rect x="24" y="84" width="208" height="3" rx="1.5" fill="#2a3438"/>',
     )
-    write_text(image, (128, 52), "BOOTDECK", 44, "#f2a65a", 900)
+    write_text(image, (128, 52), "BOOT-ANYTHING", 25, "#f2a65a", 900)
     write_text(image, (128, 100), "start any PC from the network", 14, "#ece9e2", 600)
     return image
 

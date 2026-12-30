@@ -1,27 +1,27 @@
-# Start BootDeck from a USB stick, the PC's own disk, or the internet
+# Start Boot-Anything from a USB stick, the PC's own disk, or the internet
 
-Network boot needs a PC whose firmware can start from the network, and a BootDeck server on the same network. When one of those is missing, you can still reach BootDeck's menu:
+Network boot needs a PC whose firmware can start from the network, and a Boot-Anything server on the same network. When one of those is missing, you can still reach Boot-Anything's menu:
 
 - From a USB stick, for PCs that cannot start from the network, or where network boot is turned off.
-- From the PC's own disk, so that it shows BootDeck in its boot menu without a stick.
+- From the PC's own disk, so that it shows Boot-Anything in its boot menu without a stick.
 - Over the internet, from a PC somewhere else, through a link that only works for that place and that you can take back.
 
-All three need a UEFI PC with Secure Boot turned off, and a network cable. PCs cannot reach BootDeck over Wi-Fi this way.
+All three need a UEFI PC with Secure Boot turned off, and a network cable. PCs cannot reach Boot-Anything over Wi-Fi this way.
 
 ## Make a USB stick
 
-1. On the dashboard, under **No network boot?**, press **Download the stick**. You get a 64 MB file called `bootdeck-this-network.img`.
-2. Write it to a stick with [balenaEtcher](https://etcher.balena.io), Raspberry Pi Imager, or on Linux `sudo dd if=bootdeck-this-network.img of=/dev/sdX bs=4M conv=fsync`. This erases the stick.
+1. On the dashboard, under **No network boot?**, press **Download the stick**. You get a 64 MB file called `boot-anything-this-network.img`.
+2. Write it to a stick with [balenaEtcher](https://etcher.balena.io), Raspberry Pi Imager, or on Linux `sudo dd if=boot-anything-this-network.img of=/dev/sdX bs=4M conv=fsync`. This erases the stick.
 3. Plug the stick into the PC, turn it on, open its boot menu (often F12) and choose the USB stick. If the PC shows two entries for the stick, choose the one that says UEFI.
 
 The stick holds two files on a small FAT partition, which Windows, macOS and Linux can all open:
 
 | File | What it is |
 |---|---|
-| `EFI/BOOT/BOOTX64.EFI` | iPXE with BootDeck's graphical menu and its own network drivers |
-| `EFI/BOOT/autoexec.ipxe` | A short script that finds the BootDeck server |
+| `EFI/BOOT/BOOTX64.EFI` | iPXE with Boot-Anything's graphical menu and its own network drivers |
+| `EFI/BOOT/autoexec.ipxe` | A short script that finds the Boot-Anything server |
 
-The script first asks the network who answers network boot. When BootDeck runs on that network, it answers, and the stick uses whatever address the server has today. If nobody answers, the stick tries the addresses that were written on it, in order. If the server got a new address and network boot is paused, open `autoexec.ipxe` in a text editor and add a `set base` line and a `chain` line like the ones that are there.
+The script first asks the network who answers network boot. When Boot-Anything runs on that network, it answers, and the stick uses whatever address the server has today. If nobody answers, the stick tries the addresses that were written on it, in order. If the server got a new address and network boot is paused, open `autoexec.ipxe` in a text editor and add a `set base` line and a `chain` line like the ones that are there.
 
 ### Which network adapters work
 
@@ -29,15 +29,15 @@ iPXE on the stick brings its own drivers for most wired Intel, Realtek and Broad
 
 ### Older BIOS PCs
 
-They are not supported. A BIOS stick would need a second boot loader and a second iPXE build without the graphical menu. On a BIOS PC, the stick shows "This BootDeck stick needs a UEFI computer" and moves on to the next boot device when you press a key. BIOS PCs can still use network boot.
+They are not supported. A BIOS stick would need a second boot loader and a second iPXE build without the graphical menu. On a BIOS PC, the stick shows "This Boot-Anything stick needs a UEFI computer" and moves on to the next boot device when you press a key. BIOS PCs can still use network boot.
 
-## Add BootDeck to the PC's own disk
+## Add Boot-Anything to the PC's own disk
 
-Every UEFI PC has a small EFI system partition, where Windows and Linux keep their boot loaders. You can put BootDeck's two files in a folder of their own there, and add an entry for them to the PC's boot menu. Nothing that is already there changes, and the PC still starts as before unless you choose BootDeck.
+Every UEFI PC has a small EFI system partition, where Windows and Linux keep their boot loaders. You can put Boot-Anything's two files in a folder of their own there, and add an entry for them to the PC's boot menu. Nothing that is already there changes, and the PC still starts as before unless you choose Boot-Anything.
 
 Before you start:
 
-- Turn off Secure Boot. BootDeck's iPXE is not signed by Microsoft.
+- Turn off Secure Boot. Boot-Anything's iPXE is not signed by Microsoft.
 - If Windows uses BitLocker, turning off Secure Boot makes it ask for the recovery key at the next start. Look up the key first at <https://aka.ms/myrecoverykey>, or suspend BitLocker for one restart with `manage-bde -protectors -disable C: -RebootCount 1`.
 - Never copy anything into `EFI/Boot` or `EFI/Microsoft` on the disk, and never change the `{bootmgr}` entry. Those are how the PC starts its own system.
 
@@ -47,21 +47,21 @@ Before you start:
 # Where the EFI system partition is, for example /dev/nvme0n1p1 on /boot/efi
 findmnt /boot/efi
 
-# Copy the two files from the stick (here mounted at /media/BOOTDECK)
-sudo mkdir /boot/efi/EFI/BootDeck
-sudo cp /media/BOOTDECK/EFI/BOOT/BOOTX64.EFI /media/BOOTDECK/EFI/BOOT/autoexec.ipxe /boot/efi/EFI/BootDeck/
+# Copy the two files from the stick (here mounted at /media/BOOT-ANY)
+sudo mkdir /boot/efi/EFI/Boot-Anything
+sudo cp /media/BOOT-ANY/EFI/BOOT/BOOTX64.EFI /media/BOOT-ANY/EFI/BOOT/autoexec.ipxe /boot/efi/EFI/Boot-Anything/
 
 # Add a boot entry without making it the first one; use the disk and partition number from findmnt
-sudo efibootmgr --create-only --disk /dev/nvme0n1 --part 1 --label BootDeck --loader '\EFI\BootDeck\BOOTX64.EFI'
+sudo efibootmgr --create-only --disk /dev/nvme0n1 --part 1 --label Boot-Anything --loader '\EFI\Boot-Anything\BOOTX64.EFI'
 ```
 
-`efibootmgr` lists the new entry, for example `Boot0005* BootDeck`. Choose it in the PC's boot menu, or start it once at the next restart with `sudo efibootmgr --bootnext 0005`.
+`efibootmgr` lists the new entry, for example `Boot0005* Boot-Anything`. Choose it in the PC's boot menu, or start it once at the next restart with `sudo efibootmgr --bootnext 0005`.
 
 To remove it again:
 
 ```bash
 sudo efibootmgr --bootnum 0005 --delete-bootnum
-sudo rm -r /boot/efi/EFI/BootDeck
+sudo rm -r /boot/efi/EFI/Boot-Anything
 ```
 
 ### Windows
@@ -70,32 +70,32 @@ Open a command prompt as administrator. Here the stick is drive `E:`, and `S:` i
 
 ```bat
 mountvol S: /S
-mkdir S:\EFI\BootDeck
-copy E:\EFI\BOOT\BOOTX64.EFI S:\EFI\BootDeck\
-copy E:\EFI\BOOT\autoexec.ipxe S:\EFI\BootDeck\
-bcdedit /copy {bootmgr} /d "BootDeck"
+mkdir S:\EFI\Boot-Anything
+copy E:\EFI\BOOT\BOOTX64.EFI S:\EFI\Boot-Anything\
+copy E:\EFI\BOOT\autoexec.ipxe S:\EFI\Boot-Anything\
+bcdedit /copy {bootmgr} /d "Boot-Anything"
 ```
 
 The last command prints an ID in braces, such as `{0c6f1f4a-...}`. Use it in place of `{ID}`:
 
 ```bat
-bcdedit /set {ID} path \EFI\BootDeck\BOOTX64.EFI
+bcdedit /set {ID} path \EFI\Boot-Anything\BOOTX64.EFI
 bcdedit /set {fwbootmgr} displayorder {ID} /addlast
 mountvol S: /D
 ```
 
-BootDeck is now the last entry in the PC's boot menu. To start it once at the next restart: `bcdedit /set {fwbootmgr} bootsequence {ID}`.
+Boot-Anything is now the last entry in the PC's boot menu. To start it once at the next restart: `bcdedit /set {fwbootmgr} bootsequence {ID}`.
 
 To remove it again:
 
 ```bat
 bcdedit /delete {ID}
 mountvol S: /S
-rmdir /s /q S:\EFI\BootDeck
+rmdir /s /q S:\EFI\Boot-Anything
 mountvol S: /D
 ```
 
-When you choose **Start from disk** in BootDeck's menu, the PC goes on to its next boot entry, usually Windows.
+When you choose **Start from disk** in Boot-Anything's menu, the PC goes on to its next boot entry, usually Windows.
 
 ## Can it live on the network card itself?
 
@@ -109,11 +109,11 @@ Rarely, and it is not worth the risk. The PC's own disk, as above, gives the sam
   iPXE project explains [how to write iPXE to them](https://ipxe.org/howto/romburning). With Secure
   Boot on, the PC ignores such a program unless it is signed.
 
-## Reach BootDeck over the internet
+## Reach Boot-Anything over the internet
 
-The files under `/boot/` on your BootDeck server are open to everybody on your network, because a PC that is starting cannot sign in. They contain the Ubuntu password and the password of the Windows file share. They must never be put on the internet as they are.
+The files under `/boot/` on your Boot-Anything server are open to everybody on your network, because a PC that is starting cannot sign in. They contain the Ubuntu password and the password of the Windows file share. They must never be put on the internet as they are.
 
-Instead, BootDeck makes a link for each place or stick, such as `https://bootdeck.example.ts.net/remote/CoG-7Do…/boot`. The long random part is the key. Behind a link there is only:
+Instead, Boot-Anything makes a link for each place or stick, such as `https://boot-anything.example.ts.net/remote/CoG-7Do…/boot`. The long random part is the key. Behind a link there is only:
 
 | Offered | Left out |
 |---|---|
@@ -127,11 +127,11 @@ Remove a link on the website, and every PC that uses it is refused from its next
 
 Treat a link like a house key. Whoever has it can start these systems and read the Ubuntu password in the menu. It also shows on the PC's screen while files load. Make one link per place or stick, so that you can take one back without changing the others.
 
-BootDeck speaks plain HTTP. A TLS proxy in front of it adds HTTPS, and must forward `/remote/` and nothing else. As a second safeguard, BootDeck refuses everything except `/remote/` when a request arrives through a proxy: it recognises the `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP` and `Tailscale-Funnel-Request` headers.
+Boot-Anything speaks plain HTTP. A TLS proxy in front of it adds HTTPS, and must forward `/remote/` and nothing else. As a second safeguard, Boot-Anything refuses everything except `/remote/` when a request arrives through a proxy: it recognises the `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP` and `Tailscale-Funnel-Request` headers.
 
 ### Which certificates iPXE accepts
 
-iPXE checks the server's certificate itself, so a PC elsewhere knows that it talks to your BootDeck. Tested with the iPXE that BootDeck ships:
+iPXE checks the server's certificate itself, so a PC elsewhere knows that it talks to your Boot-Anything. Tested with the iPXE that Boot-Anything ships:
 
 | What | Result |
 |---|---|
@@ -160,43 +160,43 @@ iPXE also checks the certificate's dates against the PC's clock, with half a day
 
 Tailscale Funnel is the recommended way. It needs no change on the router and no domain, works when your internet provider gives you no public address, and the TLS connection ends on your own server. Ubuntu's 580 MB travel through Tailscale's relays, which can be slow.
 
-Cloudflare Tunnel also gives a certificate that iPXE accepts, but Cloudflare decrypts the traffic, and its bot checks may block iPXE. It has not been tried with BootDeck.
+Cloudflare Tunnel also gives a certificate that iPXE accepts, but Cloudflare decrypts the traffic, and its bot checks may block iPXE. It has not been tried with Boot-Anything.
 
-Your own certificate authority means building iPXE yourself with `make bin-x86_64-efi/ipxe.efi TRUST=your-ca.crt,ipxe-root.crt` (keep the iPXE root, from <http://ca.ipxe.org/ca.crt>, so that installers from the internet still work). Ubuntu's kernel and squashfs then load: start BootDeck with `SSL_CERT_FILE` pointing at a list of certificate authorities that includes yours, and BootDeck hands that list to Ubuntu's initrd. But Ubuntu's cloud-init, which sets the password, does not trust your authority, so nobody can log in. Use this only if you know why you need it.
+Your own certificate authority means building iPXE yourself with `make bin-x86_64-efi/ipxe.efi TRUST=your-ca.crt,ipxe-root.crt` (keep the iPXE root, from <http://ca.ipxe.org/ca.crt>, so that installers from the internet still work). Ubuntu's kernel and squashfs then load: start Boot-Anything with `SSL_CERT_FILE` pointing at a list of certificate authorities that includes yours, and Boot-Anything hands that list to Ubuntu's initrd. But Ubuntu's cloud-init, which sets the password, does not trust your authority, so nobody can log in. Use this only if you know why you need it.
 
 ### Set up Tailscale Funnel
 
-1. Install Tailscale on the BootDeck server and sign in: on a Mac from <https://tailscale.com/download>, on Linux with `curl -fsSL https://tailscale.com/install.sh | sh` and then `sudo tailscale up`. With Docker, install it on the host.
-2. Share BootDeck's `/remote/` path, and only that:
+1. Install Tailscale on the Boot-Anything server and sign in: on a Mac from <https://tailscale.com/download>, on Linux with `curl -fsSL https://tailscale.com/install.sh | sh` and then `sudo tailscale up`. With Docker, install it on the host.
+2. Share Boot-Anything's `/remote/` path, and only that:
 
    ```bash
    tailscale funnel --bg --set-path=/remote http://127.0.0.1:8080/remote
    ```
 
-   The first time, Tailscale asks you to turn on HTTPS certificates and Funnel in its admin console, and prints a link for that. It then shows the address, such as `https://bootdeck.tail1234.ts.net/remote`. Use your BootDeck port in place of 8080.
+   The first time, Tailscale asks you to turn on HTTPS certificates and Funnel in its admin console, and prints a link for that. It then shows the address, such as `https://boot-anything.tail1234.ts.net/remote`. Use your Boot-Anything port in place of 8080.
 3. Check that nothing else is shared. This should print `404`:
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' https://bootdeck.tail1234.ts.net/
+   curl -s -o /dev/null -w '%{http_code}\n' https://boot-anything.tail1234.ts.net/
    ```
 
-4. On the BootDeck website, open **Internet**, enter `https://bootdeck.tail1234.ts.net` as this server's address, and add a link for each place or stick. Each link has a **Make a USB stick** button.
+4. On the Boot-Anything website, open **Internet**, enter `https://boot-anything.tail1234.ts.net` as this server's address, and add a link for each place or stick. Each link has a **Make a USB stick** button.
 5. Check a link from any computer. This should print `200`:
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' https://bootdeck.tail1234.ts.net/remote/TOKEN/boot/menu.png
+   curl -s -o /dev/null -w '%{http_code}\n' https://boot-anything.tail1234.ts.net/remote/TOKEN/boot/menu.png
    ```
 
 To stop sharing completely: `tailscale funnel --set-path=/remote off`.
 
-The name `bootdeck.tail1234.ts.net` becomes public, because every certificate is listed in public logs. That is fine: without a link's token, the server answers nothing.
+The name `boot-anything.tail1234.ts.net` becomes public, because every certificate is listed in public logs. That is fine: without a link's token, the server answers nothing.
 
 ### Set up Caddy with your own domain
 
-Point a name such as `bootdeck.example.org` at your home, forward ports 80 and 443 on the router to the BootDeck server, and use this Caddyfile:
+Point a name such as `boot-anything.example.org` at your home, forward ports 80 and 443 on the router to the Boot-Anything server, and use this Caddyfile:
 
 ```
-bootdeck.example.org {
+boot-anything.example.org {
 	handle /remote/* {
 		reverse_proxy 127.0.0.1:8080
 	}
@@ -206,7 +206,7 @@ bootdeck.example.org {
 }
 ```
 
-Caddy gets a Let's Encrypt certificate by itself. Do not add a `log` directive: it would write every link's token to disk. Then enter `https://bootdeck.example.org` on the website, as in step 4 above.
+Caddy gets a Let's Encrypt certificate by itself. Do not add a `log` directive: it would write every link's token to disk. Then enter `https://boot-anything.example.org` on the website, as in step 4 above.
 
 ## UEFI HTTPS Boot from the firmware
 
@@ -229,7 +229,7 @@ Once iPXE runs, it checks every further certificate itself, as described above.
 | What the PC shows | What to do |
 |---|---|
 | `This computer got no network address` | Connect a network cable. If the adapter is new or unusual, try a USB network adapter. |
-| `Connection timed out` for every address | Check that the BootDeck server is on. For a stick on your network, check that network boot is not paused. |
+| `Connection timed out` for every address | Check that the Boot-Anything server is on. For a stick on your network, check that network boot is not paused. |
 | `Permission denied (https://ipxe.org/0216eb8f)` | iPXE does not trust the certificate. Check the PC's clock, and that the proxy uses a public certificate. |
 | `Not found (https://ipxe.org/2d0c618e)` | The link was removed, or the address is wrong. Make a new stick from the website. |
 | The PC skips the stick | Turn off Secure Boot, and choose the UEFI entry for the stick in the boot menu. |

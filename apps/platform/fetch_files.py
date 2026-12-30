@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPS = Path(__file__).resolve().parent.parent
-USER_AGENT = "BootDeck (+https://github.com/leopck/bootdeck)"
+USER_AGENT = "Boot-Anything (+https://github.com/leopck/Boot-Anything)"
 TIMEOUT_S = 60
 CHUNK_BYTES = 1 << 20
 

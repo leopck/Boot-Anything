@@ -1,18 +1,18 @@
 <div align="center">
 
-# BootDeck
+# Boot-Anything
 
 **Start any PC over the network: Linux, Windows, repair tools, even games.<br>No USB sticks, and no changes to your router.**
 
-[![Test](https://github.com/leopck/bootdeck/actions/workflows/test.yml/badge.svg)](https://github.com/leopck/bootdeck/actions/workflows/test.yml) ![Python 3.9 to 3.14, no packages needed](https://img.shields.io/badge/Python-3.9%20to%203.14-f4a259) ![Server: Linux or macOS](https://img.shields.io/badge/Server-Linux%20or%20macOS-f4a259) [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-f4a259)](LICENSE)
+[![Test](https://github.com/leopck/Boot-Anything/actions/workflows/test.yml/badge.svg)](https://github.com/leopck/Boot-Anything/actions/workflows/test.yml) ![Python 3.9 to 3.14, no packages needed](https://img.shields.io/badge/Python-3.9%20to%203.14-f4a259) ![Server: Linux or macOS](https://img.shields.io/badge/Server-Linux%20or%20macOS-f4a259) [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-f4a259)](LICENSE)
 
 [Quick start](#quick-start) · [What it can do](#what-it-can-do) · [How it works](#how-it-works) · [Guides](#guides) · [Questions](#questions)
 
-![Moving through BootDeck's boot menu on a PC: desktops, live systems, installers, repair tools and games](docs/images/menu.gif)
+![Moving through Boot-Anything's boot menu on a PC: desktops, live systems, installers, repair tools and games](docs/images/menu.gif)
 
 </div>
 
-BootDeck turns one computer in your home, workshop or classroom into a boot server. Every other PC on the same network can then start from it: turn the PC on, choose **network boot**, and this menu appears. Nothing has to be installed on the PC, and its own disk stays as it is until you choose something that changes it.
+Boot-Anything turns one computer in your home, workshop or classroom into a boot server. Every other PC on the same network can then start from it: turn the PC on, choose **network boot**, and this menu appears. Nothing has to be installed on the PC, and its own disk stays as it is until you choose something that changes it.
 
 You set it up in a browser, in four steps. After that, a dashboard shows every PC as it starts, and says what to try when one gets stuck.
 
@@ -55,7 +55,7 @@ These run directly on the PC's firmware and load in seconds. Leave one, and you 
 | Sundown Rally | LAN Lounge |
 |---|---|
 | <img src="docs/images/racing.gif" width="480" alt="Racing through a desert at sundown"> | <img src="docs/images/tycoon.gif" width="480" alt="A cyber cafe growing from a back room to a grand hall"> |
-| Three tracks, three rivals. Made for BootDeck. | Run a cyber cafe, from two old PCs to a grand hall. Made for BootDeck. |
+| Three tracks, three rivals. Made for Boot-Anything. | Run a cyber cafe, from two old PCs to a grand hall. Made for Boot-Anything. |
 | **Doom** | **Game Boy** |
 | <img src="docs/images/doom.gif" width="480" alt="Doom with the levels of Freedoom"> | <img src="docs/images/gameboy.gif" width="480" alt="Tobu Tobu Girl on the Game Boy"> |
 | With the free levels of [Freedoom](https://freedoom.github.io), or your own `doom.wad`. | With three free games, and any `.gb` files that you own. |
@@ -68,7 +68,7 @@ These run directly on the PC's firmware and load in seconds. Leave one, and you 
 
 <sub>Shown with example data.</sub>
 
-UEFI PCs report their memory modules, disks, serial numbers and disk health each time they open the menu. BootDeck remembers the last report and warns when something is missing. From the same page you can wake a PC, or choose what it starts next, once.
+UEFI PCs report their memory modules, disks, serial numbers and disk health each time they open the menu. Boot-Anything remembers the last report and warns when something is missing. From the same page you can wake a PC, or choose what it starts next, once.
 
 [Guide to many computers](docs/fleet.md)
 
@@ -78,9 +78,9 @@ UEFI PCs report their memory modules, disks, serial numbers and disk health each
 |---|---|
 | Has a network cable and network boot | From its boot menu. Nothing to prepare. |
 | Cannot start from the network | From a [USB stick](docs/usb-and-internet.md#make-a-usb-stick), which the dashboard makes for you |
-| Should always show BootDeck | From [its own disk](docs/usb-and-internet.md#add-bootdeck-to-the-pcs-own-disk), as one more entry in its boot menu |
+| Should always show Boot-Anything | From [its own disk](docs/usb-and-internet.md#add-boot-anything-to-the-pcs-own-disk), as one more entry in its boot menu |
 | Has only Wi-Fi | With [a small Linux on a stick](docs/wifi.md) that joins your Wi-Fi |
-| Is somewhere else | [Over the internet](docs/usb-and-internet.md#reach-bootdeck-over-the-internet), with a private link for each place |
+| Is somewhere else | [Over the internet](docs/usb-and-internet.md#reach-boot-anything-over-the-internet), with a private link for each place |
 | Must keep Secure Boot on | With [iPXE's officially signed files](docs/secure-boot.md), or a key of your own |
 
 ## Quick start
@@ -90,16 +90,16 @@ You need a Linux computer or a Mac that stays on while PCs start, and a network 
 ### With Docker, on Linux
 
 ```bash
-git clone https://github.com/leopck/bootdeck.git
-cd bootdeck
+git clone https://github.com/leopck/Boot-Anything.git
+cd Boot-Anything
 docker compose up -d --build
-docker compose logs bootdeck
+docker compose logs boot-anything
 ```
 
 Open the setup link from the log.
 
 > [!IMPORTANT]
-> BootDeck needs the host's own network, so Docker Desktop on macOS and Windows does not work. On a Mac, use the steps below.
+> Boot-Anything needs the host's own network, so Docker Desktop on macOS and Windows does not work. On a Mac, use the steps below.
 
 ### Without Docker, on Linux or macOS
 
@@ -114,12 +114,12 @@ brew install samba
 # Debian or Ubuntu
 sudo apt install samba 7zip
 
-git clone https://github.com/leopck/bootdeck.git
-cd bootdeck
+git clone https://github.com/leopck/Boot-Anything.git
+cd Boot-Anything
 ./start.sh
 ```
 
-The setup opens in your browser. BootDeck asks for your password in the terminal when network boot starts, because answering computers that have no address yet needs administrator rights.
+The setup opens in your browser. Boot-Anything asks for your password in the terminal when network boot starts, because answering computers that have no address yet needs administrator rights.
 
 ### Four steps in the browser
 
@@ -129,7 +129,7 @@ The setup opens in your browser. BootDeck asks for your password in the terminal
 | **3. Set your preferences** | **4. Check and start** |
 | ![Setting the Ubuntu password, what starts by itself, and Secure Boot](docs/images/preferences.png) | ![A preview of the boot menu before starting](docs/images/review.png) |
 
-BootDeck then downloads what you chose, checks it, and is ready. You can change everything later under **Settings**; PCs that are already running are not affected.
+Boot-Anything then downloads what you chose, checks it, and is ready. You can change everything later under **Settings**; PCs that are already running are not affected.
 
 ### Start the first PC
 
@@ -141,7 +141,7 @@ BootDeck then downloads what you chose, checks it, and is ready. You can change 
 
 ## How it works
 
-Every PC can ask the network for something to start; this is called PXE. BootDeck answers that question, and your router keeps doing everything else.
+Every PC can ask the network for something to start; this is called PXE. Boot-Anything answers that question, and your router keeps doing everything else.
 
 ```mermaid
 flowchart LR
@@ -160,8 +160,8 @@ flowchart LR
     Projects["Ubuntu, Debian, Microsoft and others"] -->|"checked downloads"| Systems
 ```
 
-1. **The PC asks the network,** and gets two answers. The router gives it an address, as always. BootDeck adds only the name of a file to load. That is why nothing on the router has to change.
-2. **iPXE takes over.** This small boot program is open source, and BootDeck adds the graphical menu and the hardware report to it. It loads the menu from the server.
+1. **The PC asks the network,** and gets two answers. The router gives it an address, as always. Boot-Anything adds only the name of a file to load. That is why nothing on the router has to change.
+2. **iPXE takes over.** This small boot program is open source, and Boot-Anything adds the graphical menu and the hardware report to it. It loads the menu from the server.
 3. **You choose.** Linux systems load into memory, installers load from their makers, and Windows desktops start from a disk on the server.
 4. **The dashboard follows along,** because each PC asks for its files under its own name.
 
@@ -181,9 +181,9 @@ The Windows image is never copied and never changed while PCs run. Each PC reads
 
 | Part | Job | Port |
 |---|---|---|
-| BootDeck, in Python without extra packages | Website, menu, downloads, dashboard | TCP 8080 |
+| Boot-Anything, in Python without extra packages | Website, menu, downloads, dashboard | TCP 8080 |
 | dnsmasq | Answers PCs that ask for something to start, and sends them iPXE | UDP 67, 69, 4011 |
-| BootDeck's disk server | Windows desktops and the game disk | TCP 3260, only with desktops |
+| Boot-Anything's disk server | Windows desktops and the game disk | TCP 3260, only with desktops |
 | Samba | Microsoft's setup files | TCP 4450, only with Windows |
 
 [How it works](docs/how-it-works.md) goes into detail: each part of the code, how a PC is followed, and how to add a system.
@@ -206,7 +206,7 @@ Every Linux system and tool that is stored on your server comes from its own pro
 
 ## What has been tested
 
-BootDeck is young. This is what has been seen working, and what still needs people with the right hardware:
+Boot-Anything is young. This is what has been seen working, and what still needs people with the right hardware:
 
 | | In virtual PCs | On real PCs |
 |---|---|---|
@@ -217,7 +217,7 @@ BootDeck is young. This is what has been seen working, and what still needs peop
 | Secure Boot, with the official files and with an own key | Yes | Not yet |
 | Wi-Fi | Ubuntu, with a simulated Wi-Fi card | Not yet |
 
-Did it work on yours, or not? [Tell me](https://github.com/leopck/bootdeck/issues), with the model of the PC.
+Did it work on yours, or not? [Tell me](https://github.com/leopck/Boot-Anything/issues), with the model of the PC.
 
 ## When a PC does not start
 
@@ -225,7 +225,7 @@ Did it work on yours, or not? [Tell me](https://github.com/leopck/bootdeck/issue
 |---|---|
 | `Media not present`, or no link lights | Check the cable and use a LAN port on the router |
 | `PXE-E16: No valid offer received` | Check that the dashboard says **Ready for computers**, and choose IPv4, not IPv6 |
-| `Blocked by the current security policy` | Turn off Secure Boot, or [let BootDeck work with it](docs/secure-boot.md) |
+| `Blocked by the current security policy` | Turn off Secure Boot, or [let Boot-Anything work with it](docs/secure-boot.md) |
 | A system loads, then the screen stays black or frozen | In the boot menu, open **Repair**, then **If a system freezes** |
 
 More in [Troubleshooting](docs/troubleshooting.md).
@@ -246,7 +246,7 @@ More in [Troubleshooting](docs/troubleshooting.md).
 
 ## Security
 
-BootDeck is made for networks that you trust. Ask before you use it at work.
+Boot-Anything is made for networks that you trust. Ask before you use it at work.
 
 - **The setup link gives full control.** Keep it private. Everything on the website needs it.
 - **The files for starting PCs are open to your whole network,** because a PC that is starting cannot sign in. They include the Ubuntu password you chose, so use one you use nowhere else.
@@ -254,7 +254,7 @@ BootDeck is made for networks that you trust. Ask before you use it at work.
 - **Desktops travel over the network without encryption.** A PC gets its disks only when it asks from its own network address.
 - **Serial numbers** of your PCs travel over your network at every start.
 - **Internet links** open only what a distant PC needs, never the website. Whoever has a link sees the Ubuntu password.
-- **On another network, BootDeck stops** and asks first, so a laptop that serves at home never answers PCs in an office.
+- **On another network, Boot-Anything stops** and asks first, so a laptop that serves at home never answers PCs in an office.
 
 ## Questions
 
@@ -279,13 +279,13 @@ For live systems and installers, almost anything works, including a Raspberry Pi
 <details>
 <summary><b>Can I add Pokemon or other games that I own?</b></summary>
 
-Yes, as `.gb` files in `data/games/gameboy` on the server, if they are for the original Game Boy. BootDeck does not come with commercial games and does not link to them.
+Yes, as `.gb` files in `data/games/gameboy` on the server, if they are for the original Game Boy. Boot-Anything does not come with commercial games and does not link to them.
 </details>
 
 <details>
 <summary><b>Can I put it into my network card or BIOS?</b></summary>
 
-That is rarely possible and can break a PC. [Adding it to the PC's own disk](docs/usb-and-internet.md#add-bootdeck-to-the-pcs-own-disk) gives the same result safely.
+That is rarely possible and can break a PC. [Adding it to the PC's own disk](docs/usb-and-internet.md#add-boot-anything-to-the-pcs-own-disk) gives the same result safely.
 </details>
 
 <details>
@@ -297,22 +297,22 @@ Yes, one for every PC that runs Windows, also from the server.
 <details>
 <summary><b>Where is everything stored, and how do I update?</b></summary>
 
-Settings, systems and images are in the `data` folder. Back it up, or delete it to start over. To update BootDeck, run `git pull`, then `docker compose up -d --build` or `./start.sh`.
+Settings, systems and images are in the `data` folder. Back it up, or delete it to start over. To update Boot-Anything, run `git pull`, then `docker compose up -d --build` or `./start.sh`.
 </details>
 
 ## Options
 
 | Option | Environment variable | Default |
 |---|---|---|
-| `--port` | `BOOTDECK_PORT` | `8080` |
-| `--data` | `BOOTDECK_DATA` | `data` |
-| | `BOOTDECK_KEY`, to choose the key in the setup link | A random one |
+| `--port` | `BOOT_ANYTHING_PORT` | `8080` |
+| `--data` | `BOOT_ANYTHING_DATA` | `data` |
+| | `BOOT_ANYTHING_KEY`, to choose the key in the setup link | A random one |
 
 ## Development
 
 | Folder | What is in it |
 |---|---|
-| [`bootdeck/`](bootdeck) | The server and its website: Python without packages, and plain JavaScript |
+| [`bootanything/`](bootanything) | The server and its website: Python without packages, and plain JavaScript |
 | [`ipxe/`](ipxe) | The graphical menu and the hardware report, as a patch for [iPXE](https://ipxe.org) |
 | [`apps/`](apps) | The games, and the small platform that runs them on UEFI |
 | [`linux/`](linux) | The one-file Linux for Wi-Fi |
@@ -320,7 +320,7 @@ Settings, systems and images are in the `data` folder. Back it up, or delete it 
 
 ```bash
 python3 -m unittest discover tests                 # fast tests
-docker build -t bootdeck . && sudo tests/boot.sh   # starts a virtual PC, on Linux
+docker build -t boot-anything . && sudo tests/boot.sh   # starts a virtual PC, on Linux
 ipxe/build.sh    # rebuilds the boot menu's iPXE
 apps/build.sh    # rebuilds the games
 linux/build.py   # builds the Linux for Wi-Fi
@@ -328,4 +328,4 @@ linux/build.py   # builds the Linux for Wi-Fi
 
 ## License
 
-[GPL-2.0-or-later](LICENSE), like iPXE. [Doom](apps/README.md) and the Game Boy build on other projects with licenses of their own, and the [pictures of their games](bootdeck/boot/README.md) belong to those projects. The [Figtree](ipxe/fonts/Figtree-OFL.txt) and [JetBrains Mono](ipxe/fonts/JetBrainsMono-OFL.txt) fonts use the SIL Open Font License. Logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. BootDeck is not affiliated with the projects it starts.
+[GPL-2.0-or-later](LICENSE), like iPXE. [Doom](apps/README.md) and the Game Boy build on other projects with licenses of their own, and the [pictures of their games](bootanything/boot/README.md) belong to those projects. The [Figtree](ipxe/fonts/Figtree-OFL.txt) and [JetBrains Mono](ipxe/fonts/JetBrainsMono-OFL.txt) fonts use the SIL Open Font License. Logos are from [Simple Icons](https://simpleicons.org) and belong to their owners. Boot-Anything is not affiliated with the projects it starts.

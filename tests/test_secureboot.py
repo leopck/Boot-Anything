@@ -14,14 +14,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bootdeck import catalog, secureboot
-from bootdeck.downloads import DownloadError, RemoteFile
+from bootanything import catalog, secureboot
+from bootanything.downloads import DownloadError, RemoteFile
 
 HAS_OPENSSL = shutil.which("openssl") is not None
 
 
 def tiny_pe(sections: tuple[bytes, ...] = (b"\x90" * 512, b"data" * 128)) -> bytes:
-    """A minimal PE32+ file with contiguous sections, like the ones BootDeck signs."""
+    """A minimal PE32+ file with contiguous sections, like the ones Boot-Anything signs."""
     headers_size = 0x200
     pe = 0x40
     optional_size = 240
@@ -49,7 +49,7 @@ class SigningTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.folder = Path(tempfile.mkdtemp())
-        cls.key = secureboot.create_key(cls.folder / "key", "BootDeck test")
+        cls.key = secureboot.create_key(cls.folder / "key", "Boot-Anything test")
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -65,7 +65,7 @@ class SigningTest(unittest.TestCase):
     def test_certificate_is_der_for_code_signing(self) -> None:
         text = self.openssl("x509", "-inform", "DER", "-in", str(self.key.certificate), "-noout", "-text").decode()
         self.assertIn("Code Signing", text)
-        self.assertIn("BootDeck test", text)
+        self.assertIn("Boot-Anything test", text)
 
     def test_refuses_a_second_key_so_enrolled_computers_keep_trusting_the_first(self) -> None:
         with self.assertRaisesRegex(secureboot.SecureBootError, "already"):
@@ -77,7 +77,7 @@ class SigningTest(unittest.TestCase):
         (signature,) = secureboot.describe_signatures(signed)
         self.assertIn(secureboot.authenticode_digest(signed), signature)
         certificates = self.openssl("pkcs7", "-inform", "DER", "-print_certs", data=signature).decode()
-        self.assertIn("BootDeck test", certificates)
+        self.assertIn("Boot-Anything test", certificates)
 
     def test_signing_keeps_the_program_and_only_changes_the_security_entry(self) -> None:
         image = tiny_pe()
@@ -134,17 +134,17 @@ class PeTest(unittest.TestCase):
 class SignedChainTest(unittest.TestCase):
     base = "http://192.168.1.20:8080/boot"
 
-    def test_hands_over_to_bootdecks_own_ipxe_unless_secure_boot_is_on(self) -> None:
+    def test_hands_over_to_boot_anythings_own_ipxe_unless_secure_boot_is_on(self) -> None:
         script = secureboot.render_signed_autoexec(self.base, has_own_ipxe=False)
         self.assertIn("iseq ${efi/SecureBoot} 01 || goto graphical", script)
         self.assertLess(script.index("imgfetch --name autoexec.ipxe chained.ipxe"), script.index("chain /snponly.efi"))
-        self.assertNotIn("bootdeck.efi", script)
+        self.assertNotIn("boot-anything.efi", script)
 
     def test_tries_the_own_signed_ipxe_with_secure_boot_on(self) -> None:
         script = secureboot.render_signed_autoexec(self.base, has_own_ipxe=True)
         lines = script.splitlines()
         secure = lines.index("iseq ${efi/SecureBoot} 01 || goto graphical")
-        self.assertEqual(lines[secure + 1], "chain bootdeck.efi && exit 1 || goto plain")
+        self.assertEqual(lines[secure + 1], "chain boot-anything.efi && exit 1 || goto plain")
 
     def test_every_goto_leads_to_a_label(self) -> None:
         for script in (secureboot.render_signed_autoexec(self.base, True),
@@ -219,7 +219,7 @@ class FetchTest(unittest.TestCase):
         self.assertEqual((self.folder / "signed" / "snponly.efi").read_bytes(), b"hello")
 
     def test_keeps_nothing_when_the_file_in_the_archive_differs(self) -> None:
-        with self.assertRaisesRegex(DownloadError, "not the file BootDeck expects"):
+        with self.assertRaisesRegex(DownloadError, "not the file Boot-Anything expects"):
             self.fetch(self.signed("0" * 64))
         self.assertEqual(list((self.folder / "signed").iterdir()), [])
 

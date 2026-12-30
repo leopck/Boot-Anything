@@ -10,7 +10,7 @@ Three tools for a room full of PCs:
 
 <img src="images/hardware.png" width="620" alt="The dashboard warns that a memory module is missing, shown with example data">
 
-When a UEFI PC opens the menu, BootDeck's iPXE reads what the firmware knows and sends it to the server. The dashboard then shows:
+When a UEFI PC opens the menu, Boot-Anything's iPXE reads what the firmware knows and sends it to the server. The dashboard then shows:
 
 | Part | What you see |
 |---|---|
@@ -36,27 +36,27 @@ It also notes added modules and disks, and BIOS updates.
 
 - It only reads. It asks disks for their name and health, and reads the first 64 kB to tell an empty disk from one with partitions. It never writes to a disk.
 - It takes a fraction of a second. If the firmware is slow, it stops asking disks after one second and lists only their sizes.
-- It needs UEFI and BootDeck's own iPXE. Older BIOS PCs show maker, model, processor and memory size, as before.
+- It needs UEFI and Boot-Anything's own iPXE. Older BIOS PCs show maker, model, processor and memory size, as before.
 - If the BIOS has **Fast Boot** turned on, the firmware may not start the disks before a network start. The dashboard then says that it found no disks. Turn Fast Boot off to see them.
 - Only the latest report of each PC is kept, in `data/hardware/`.
 
-The report travels over your network like all boot files, and contains serial numbers. BootDeck takes a report only from the PC whose network address it names.
+The report travels over your network like all boot files, and contains serial numbers. Boot-Anything takes a report only from the PC whose network address it names.
 
 ## Wake a PC
 
-**Wake** on a PC in the dashboard sends a wake-on-LAN packet through the network that BootDeck serves. This works on macOS, on Linux and in Docker with host networking, without administrator rights.
+**Wake** on a PC in the dashboard sends a wake-on-LAN packet through the network that Boot-Anything serves. This works on macOS, on Linux and in Docker with host networking, without administrator rights.
 
 The PC must be ready for it:
 
 1. **In the BIOS settings**, turn on *Wake on LAN*. Its name varies: *Power On by PCI-E*, *Resume by LAN*, *Wake on PME*. Turn off *ErP*, *EuP* or *Deep Sleep*, which cut the power to the network adapter.
-2. **In the boot order**, put network boot (*PXE*, *IPv4*) first. Otherwise the PC wakes up and starts Windows or Linux from its disk, and BootDeck never sees it. With network boot first, choose **Start from disk** as what the menu does by itself under **Settings**, so that daily use stays the same.
+2. **In the boot order**, put network boot (*PXE*, *IPv4*) first. Otherwise the PC wakes up and starts Windows or Linux from its disk, and Boot-Anything never sees it. With network boot first, choose **Start from disk** as what the menu does by itself under **Settings**, so that daily use stays the same.
 3. **In Windows**, open Device Manager, then the network adapter, then:
    - *Power Management*: tick *Allow this device to wake the computer* and *Only allow a magic packet to wake the computer*.
    - *Advanced*: set *Wake on Magic Packet* to *Enabled*.
    - Turn off *Fast startup*: Control Panel, Power Options, *Choose what the power buttons do*. With it on, many adapters do not listen after Windows shuts down.
 4. **In Linux**, turn it on with `sudo ethtool -s eth0 wol g`. NetworkManager keeps it: `nmcli connection modify NAME 802-3-ethernet.wake-on-lan magic`.
 
-Wake-on-LAN needs a network cable, and the PC must be on the same network as BootDeck; routers do not pass it on. Laptops often wake only on mains power, and some only from sleep.
+Wake-on-LAN needs a network cable, and the PC must be on the same network as Boot-Anything; routers do not pass it on. Laptops often wake only on mains power, and some only from sleep.
 
 ## Start once
 
@@ -64,7 +64,7 @@ Wake-on-LAN needs a network cable, and the PC must be on the same network as Boo
 
 The menu then counts down for 10 seconds with that entry selected. Any key stops the countdown, and the menu stays open as usual.
 
-A start once is **used** the moment BootDeck sends the PC the menu with the countdown. After that, the PC gets the normal menu, whatever happened: whether the system started, somebody pressed a key, or the PC lost power. That is why it can never become a loop, for example when the system restarts the PC, or when the disk does not start and the PC falls back to network boot.
+A start once is **used** the moment Boot-Anything sends the PC the menu with the countdown. After that, the PC gets the normal menu, whatever happened: whether the system started, somebody pressed a key, or the PC lost power. That is why it can never become a loop, for example when the system restarts the PC, or when the disk does not start and the PC falls back to network boot.
 
 If the PC does not start within a day, the start once ends by itself, so that it cannot surprise anybody weeks later. It comes before any automatic install.
 
@@ -101,7 +101,7 @@ When several rules match a PC, the first one wins. You can change the order.
 
 ### Answer files
 
-BootDeck writes the installer's answers from the rule:
+Boot-Anything writes the installer's answers from the rule:
 
 | System | Answers | Where the check runs |
 |---|---|---|
@@ -120,11 +120,11 @@ Automatic installs do not cover Windows. Its unattended setup needs an answer fi
 | Part | File |
 |---|---|
 | The `hardware` command in iPXE | [`ipxe/hardware.c`](../ipxe/hardware.c), with UEFI definitions in [`ipxe/hardware.h`](../ipxe/hardware.h) |
-| Reading, checking, keeping and comparing reports | [`bootdeck/hardware.py`](../bootdeck/hardware.py) |
-| Wake-on-LAN | [`bootdeck/wake.py`](../bootdeck/wake.py) |
-| Start once | [`bootdeck/rules.py`](../bootdeck/rules.py) |
-| Rules, answer files and the installer's check | [`bootdeck/autoinstall.py`](../bootdeck/autoinstall.py) |
+| Reading, checking, keeping and comparing reports | [`bootanything/hardware.py`](../bootanything/hardware.py) |
+| Wake-on-LAN | [`bootanything/wake.py`](../bootanything/wake.py) |
+| Start once | [`bootanything/rules.py`](../bootanything/rules.py) |
+| Rules, answer files and the installer's check | [`bootanything/autoinstall.py`](../bootanything/autoinstall.py) |
 
-The `hardware` command posts one form field, `report`, to `/boot/from/MAC/hardware`. The report is text, one record per line, and `bootdeck/hardware.py` describes its format. The server refuses a report that is too large, has unknown values or does not end with `end`. A newer iPXE may add records; older servers skip them.
+The `hardware` command posts one form field, `report`, to `/boot/from/MAC/hardware`. The report is text, one record per line, and `bootanything/hardware.py` describes its format. The server refuses a report that is too large, has unknown values or does not end with `end`. A newer iPXE may add records; older servers skip them.
 
 The installer reports back with `/boot/from/MAC/autoinstall/status?state=done` or `?state=refused&reason=...`. Anybody on the network can call it, but it can only stop an install, never start one.

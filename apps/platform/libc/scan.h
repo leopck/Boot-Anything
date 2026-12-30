@@ -1,6 +1,6 @@
 /* What scan.c shares with stdio.c. */
-#ifndef BOOTDECK_LIBC_SCAN_H
-#define BOOTDECK_LIBC_SCAN_H
+#ifndef BOOT_ANYTHING_LIBC_SCAN_H
+#define BOOT_ANYTHING_LIBC_SCAN_H
 
 #include <stdarg.h>
 #include <stddef.h>

@@ -5,7 +5,7 @@ diff -r a/doomgeneric/d_englsh.h b/doomgeneric/d_englsh.h
  #define NETEND	"you can't end a netgame!\n\n"PRESSKEY
  #define ENDGAME	"are you sure you want to end the game?\n\n"PRESSYN
  
-+#ifdef BOOTDECK
++#ifdef BOOT_ANYTHING
 +#define DOSY		"(press y to return to the boot menu.)"
 +#else
  #define DOSY		"(press y to quit to dos.)"
@@ -20,7 +20,7 @@ diff -r a/doomgeneric/i_input.c b/doomgeneric/i_input.c
  #include <ctype.h>
  #include <math.h>
  #include <string.h>
-+#ifndef BOOTDECK
++#ifndef BOOT_ANYTHING
  #include <fcntl.h>
 +#endif
  #include <stdio.h>
@@ -33,7 +33,7 @@ diff -r a/doomgeneric/i_system.c b/doomgeneric/i_system.c
  #ifdef _WIN32
  #define WIN32_LEAN_AND_MEAN
  #include <windows.h>
-+#elif defined(BOOTDECK)
++#elif defined(BOOT_ANYTHING)
 +#include "platform.h"
  #else
  #include <unistd.h>
@@ -42,13 +42,13 @@ diff -r a/doomgeneric/i_system.c b/doomgeneric/i_system.c
      SDL_Quit();
  
      exit(0);
-+#elif defined(BOOTDECK)
++#elif defined(BOOT_ANYTHING)
 +    exit(0);
  #endif
  }
  
 -#if !defined(_WIN32) && !defined(__MACOSX__) && !defined(__DJGPP__)
-+#if !defined(_WIN32) && !defined(__MACOSX__) && !defined(__DJGPP__) && !defined(BOOTDECK)
++#if !defined(_WIN32) && !defined(__MACOSX__) && !defined(__DJGPP__) && !defined(BOOT_ANYTHING)
  #define ZENITY_BINARY "/usr/bin/zenity"
  
  // returns non-zero if zenity is available
@@ -56,7 +56,7 @@ diff -r a/doomgeneric/i_system.c b/doomgeneric/i_system.c
          printf("%s\n", msgbuf);
          exit(-1);
      }
-+#elif defined(BOOTDECK)
++#elif defined(BOOT_ANYTHING)
 +    {
 +        char message[600];
 +        M_snprintf(message, sizeof(message), "Doom stopped:\n\n%s", msgbuf);
@@ -72,13 +72,13 @@ diff -r a/doomgeneric/i_video.c b/doomgeneric/i_video.c
  #include <stdbool.h>
  #include <stdlib.h>
  
-+#ifndef BOOTDECK
++#ifndef BOOT_ANYTHING
  #include <fcntl.h>
 +#endif
  
  #include <stdarg.h>
  
-+#ifndef BOOTDECK
++#ifndef BOOT_ANYTHING
  #include <sys/types.h>
 +#endif
  
@@ -92,9 +92,9 @@ diff -r a/doomgeneric/m_menu.c b/doomgeneric/m_menu.c
  void M_ChooseSkill(int choice);
  void M_LoadGame(int choice);
 +
-+#ifdef BOOTDECK
-+// BootDeck starts Doom from the network, where it has nowhere to keep files.
-+#define BOOTDECK_NO_SAVES \
++#ifdef BOOT_ANYTHING
++// Boot-Anything starts Doom from the network, where it has nowhere to keep files.
++#define BOOT_ANYTHING_NO_SAVES \
 +    "you can't save or load games\n" \
 +    "when doom starts from the boot menu.\n\n" PRESSKEY
 +#endif
@@ -105,8 +105,8 @@ diff -r a/doomgeneric/m_menu.c b/doomgeneric/m_menu.c
  //
  void M_LoadGame (int choice)
  {
-+#ifdef BOOTDECK
-+    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++#ifdef BOOT_ANYTHING
++    M_StartMessage(BOOT_ANYTHING_NO_SAVES, NULL, false);
 +    return;
 +#endif
      if (netgame)
@@ -116,8 +116,8 @@ diff -r a/doomgeneric/m_menu.c b/doomgeneric/m_menu.c
  //
  void M_SaveGame (int choice)
  {
-+#ifdef BOOTDECK
-+    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++#ifdef BOOT_ANYTHING
++    M_StartMessage(BOOT_ANYTHING_NO_SAVES, NULL, false);
 +    return;
 +#endif
      if (!usergame)
@@ -127,8 +127,8 @@ diff -r a/doomgeneric/m_menu.c b/doomgeneric/m_menu.c
  
  void M_QuickSave(void)
  {
-+#ifdef BOOTDECK
-+    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++#ifdef BOOT_ANYTHING
++    M_StartMessage(BOOT_ANYTHING_NO_SAVES, NULL, false);
 +    return;
 +#endif
      if (!usergame)
@@ -138,8 +138,8 @@ diff -r a/doomgeneric/m_menu.c b/doomgeneric/m_menu.c
  
  void M_QuickLoad(void)
  {
-+#ifdef BOOTDECK
-+    M_StartMessage(BOOTDECK_NO_SAVES, NULL, false);
++#ifdef BOOT_ANYTHING
++    M_StartMessage(BOOT_ANYTHING_NO_SAVES, NULL, false);
 +    return;
 +#endif
      if (netgame)
@@ -153,7 +153,7 @@ diff -r a/doomgeneric/m_misc.c b/doomgeneric/m_misc.c
  #include <direct.h>
  #endif
 -#else
-+#elif !defined(BOOTDECK)
++#elif !defined(BOOT_ANYTHING)
  #include <sys/stat.h>
  #include <sys/types.h>
  #endif
@@ -161,7 +161,7 @@ diff -r a/doomgeneric/m_misc.c b/doomgeneric/m_misc.c
  {
  #ifdef _WIN32
      mkdir(path);
-+#elif defined(BOOTDECK)
++#elif defined(BOOT_ANYTHING)
 +    // There is nowhere to keep files.
  #else
      mkdir(path, 0755);

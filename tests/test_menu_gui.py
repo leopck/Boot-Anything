@@ -11,7 +11,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from bootdeck import catalog, downloads, menu, settings
+from bootanything import catalog, downloads, menu, settings
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ipxe"))
@@ -45,7 +45,7 @@ class PaletteTest(unittest.TestCase):
                 self.assertGreaterEqual(ratio, assets.MINIMUM_CONTRAST)
 
     def test_menu_uses_the_websites_colours(self):
-        style = (ROOT / "bootdeck" / "web" / "style.css").read_text()
+        style = (ROOT / "bootanything" / "web" / "style.css").read_text()
         for name in ("background", "panel", "selected", "line", "text", "muted", "accent", "good", "bad"):
             with self.subTest(name=name):
                 self.assertIn(f"--{name}: #{assets.PALETTE[name]:06x};", style)
@@ -67,7 +67,7 @@ class IconTest(unittest.TestCase):
                 self.assertIn(system.icon, known)
 
     def test_the_website_has_the_same_icons_as_the_menu(self):
-        folder = ROOT / "bootdeck" / "web" / "icons"
+        folder = ROOT / "bootanything" / "web" / "icons"
         for name in assets.icon_names():
             if name in assets.KEY_ICONS or name in assets.PAGE_ICONS:
                 continue

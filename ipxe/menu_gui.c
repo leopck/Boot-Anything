@@ -2760,7 +2760,7 @@ static void draw_page_header ( void ) {
 	int x = ( layout.left + size + px ( PAGE_ICON_GAP ) );
 	int width = ( layout.left + layout.width - x );
 	int middle = ( top + ( size / 2 ) );
-	const char *label = ( text.label[0] ? text.label : "BootDeck" );
+	const char *label = ( text.label[0] ? text.label : "Boot-Anything" );
 
 	if ( text.failed ) {
 		draw_icon ( find_icon ( "alert" ), ICON_HERO, layout.left, top,

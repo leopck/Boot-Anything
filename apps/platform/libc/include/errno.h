@@ -1,5 +1,5 @@
-#ifndef BOOTDECK_ERRNO_H
-#define BOOTDECK_ERRNO_H
+#ifndef BOOT_ANYTHING_ERRNO_H
+#define BOOT_ANYTHING_ERRNO_H
 
 extern int errno;
 

@@ -1,8 +1,8 @@
 /* Files and formatted text. Files open for reading only, from those that came along with the app
  * (see platform_file); opening one for writing fails, as on a read-only disk. Text written to
  * stdout and stderr appears on the firmware's console until the app opens its screen. */
-#ifndef BOOTDECK_STDIO_H
-#define BOOTDECK_STDIO_H
+#ifndef BOOT_ANYTHING_STDIO_H
+#define BOOT_ANYTHING_STDIO_H
 
 #include <stdarg.h>
 #include <stddef.h>
@@ -14,7 +14,7 @@
 #define BUFSIZ 1024
 #define FILENAME_MAX 260
 
-typedef struct bootdeck_file FILE;
+typedef struct boot_anything_file FILE;
 
 extern FILE *stdin;
 extern FILE *stdout;

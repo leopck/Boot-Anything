@@ -1,6 +1,6 @@
 /* Only the calendar type. Apps have platform_milliseconds() for time. */
-#ifndef BOOTDECK_TIME_H
-#define BOOTDECK_TIME_H
+#ifndef BOOT_ANYTHING_TIME_H
+#define BOOT_ANYTHING_TIME_H
 
 typedef long long time_t;
 

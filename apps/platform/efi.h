@@ -1,9 +1,9 @@
 /* The parts of the UEFI specification (version 2.10) that the platform uses, written out here so
- * that building needs no UEFI headers. Function pointers that BootDeck never calls are kept as
+ * that building needs no UEFI headers. Function pointers that Boot-Anything never calls are kept as
  * plain pointers, only to hold their place in each table. */
 
-#ifndef BOOTDECK_EFI_H
-#define BOOTDECK_EFI_H
+#ifndef BOOT_ANYTHING_EFI_H
+#define BOOT_ANYTHING_EFI_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -283,4 +283,4 @@ typedef struct {
 	EFI_BOOT_SERVICES *boot_services;
 } EFI_SYSTEM_TABLE;
 
-#endif /* BOOTDECK_EFI_H */
+#endif /* BOOT_ANYTHING_EFI_H */

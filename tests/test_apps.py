@@ -127,13 +127,13 @@ def _compile(sources: list[Path], driver: str, folder: Path, freestanding: bool 
     driver_file.write_text(driver)
     options = ["-std=gnu11", "-O1", "-w", f"-I{PLATFORM}", f"-I{APPS / 'gameboy'}"]
     if freestanding:
-        # BootDeck's C library instead of this computer's.
+        # Boot-Anything's C library instead of this computer's.
         builtin = subprocess.run([COMPILER, "-print-file-name=include"], capture_output=True, text=True,
                                  check=True).stdout.strip()
         options += ["-ffreestanding", "-fno-builtin", "-nostdinc", "-isystem", builtin, f"-I{PLATFORM / 'libc' / 'include'}"]
         # Its memory functions and exit() must not replace this computer's, which the test program
         # also runs on.
-        options += [f"-D{name}=bootdeck_{name}" for name in ("malloc", "calloc", "realloc", "free", "exit", "abort")]
+        options += [f"-D{name}=boot_anything_{name}" for name in ("malloc", "calloc", "realloc", "free", "exit", "abort")]
     # Not captured, so that a failed test shows the compiler's message.
     subprocess.run([COMPILER, *options, "-o", str(program), str(driver_file), *map(str, sources)], check=True)
     return program

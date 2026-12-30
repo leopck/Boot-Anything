@@ -4,8 +4,8 @@
  * UEFI. The same app can be built for a normal computer with another implementation, for tests.
  */
 
-#ifndef BOOTDECK_PLATFORM_H
-#define BOOTDECK_PLATFORM_H
+#ifndef BOOT_ANYTHING_PLATFORM_H
+#define BOOT_ANYTHING_PLATFORM_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -75,4 +75,4 @@ void platform_fail(const char *message) __attribute__((noreturn));
 /* The app. It returns to the boot menu when this returns. */
 void app_main(void);
 
-#endif /* BOOTDECK_PLATFORM_H */
+#endif /* BOOT_ANYTHING_PLATFORM_H */

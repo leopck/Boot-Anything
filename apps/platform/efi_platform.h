@@ -1,7 +1,7 @@
 /* What the parts of the UEFI platform share with each other. Apps use platform.h instead. */
 
-#ifndef BOOTDECK_EFI_PLATFORM_H
-#define BOOTDECK_EFI_PLATFORM_H
+#ifndef BOOT_ANYTHING_EFI_PLATFORM_H
+#define BOOT_ANYTHING_EFI_PLATFORM_H
 
 #include "efi.h"
 #include "platform.h"
@@ -35,4 +35,4 @@ void efi_free_all(void);
 /* The size given to platform_allocate() for a block it returned. */
 size_t efi_allocated_size(const void *memory);
 
-#endif /* BOOTDECK_EFI_PLATFORM_H */
+#endif /* BOOT_ANYTHING_EFI_PLATFORM_H */

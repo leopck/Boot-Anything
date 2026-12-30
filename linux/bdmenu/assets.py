@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the fonts, icons and colours of BootDeck's boot menu as a C header for bdmenu.c.
+"""Write the fonts, icons and colours of Boot-Anything's boot menu as a C header for bdmenu.c.
 
 Usage: assets.py OUTPUT_HEADER
 

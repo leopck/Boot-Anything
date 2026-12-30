@@ -1,19 +1,19 @@
 # Secure Boot
 
 With Secure Boot on, a PC starts only programs that carry a signature it trusts. Most PCs trust
-Microsoft's keys and nothing else. BootDeck's own iPXE has the graphical menu, so it cannot carry a
+Microsoft's keys and nothing else. Boot-Anything's own iPXE has the graphical menu, so it cannot carry a
 signature: a signature covers one exact file, and changing a single byte breaks it.
 
 So there is an option under **Settings**, then **Preferences**, which is off at first. With it,
-BootDeck starts every UEFI PC with the iPXE that the iPXE project builds and signs, and hands over
+Boot-Anything starts every UEFI PC with the iPXE that the iPXE project builds and signs, and hands over
 to its own iPXE wherever the PC allows it. Without it, turn Secure Boot off on each PC.
 
 ```mermaid
 flowchart LR
     PC -->|TFTP| Shim["snponly-shim.efi<br/>signed by Microsoft"]
     Shim --> Signed["snponly.efi<br/>signed by the iPXE project"]
-    Signed -->|Secure Boot off| Own["BootDeck's iPXE<br/>graphical menu"]
-    Signed -->|"Secure Boot on, PC trusts<br/>this server's key"| OwnSigned["bootdeck.efi<br/>graphical menu"]
+    Signed -->|Secure Boot off| Own["Boot-Anything's iPXE<br/>graphical menu"]
+    Signed -->|"Secure Boot on, PC trusts<br/>this server's key"| OwnSigned["boot-anything.efi<br/>graphical menu"]
     Signed -->|Secure Boot on| Plain["The same menu<br/>as plain text"]
 ```
 
@@ -25,7 +25,7 @@ flowchart LR
 
 ## What the iPXE project publishes
 
-These files come from [ipxe.org](https://ipxe.org/secboot), and BootDeck checks each one against
+These files come from [ipxe.org](https://ipxe.org/secboot), and Boot-Anything checks each one against
 the checksum below before it uses it.
 
 | File | Where it comes from | Signed by | Licence | SHA-256 |
@@ -38,9 +38,9 @@ the checksum below before it uses it.
 
 The shim is a small loader that Microsoft signs. iPXE's shim trusts the iPXE Secure Boot CA, and
 loads `snponly.efi` because its own name is `snponly-shim.efi`. The shim inside `ipxeboot.tar.gz`
-carries only Microsoft's 2011 signature, so BootDeck takes the newer one with both.
+carries only Microsoft's 2011 signature, so Boot-Anything takes the newer one with both.
 
-The signed iPXE has everything BootDeck's menu uses, apart from the graphical drawing: `console
+The signed iPXE has everything Boot-Anything's menu uses, apart from the graphical drawing: `console
 --picture`, menus, HTTP, iSCSI, `shim` and `sanboot` all work. It leaves out Wi-Fi, NFS and old
 hash functions, because the iPXE project may not sign them.
 
@@ -75,49 +75,49 @@ A Linux kernel starts only through its own distribution's shim. The menu loads i
 ## Your own key
 
 To see the graphical menu with Secure Boot on, a PC has to trust a key that only your server has.
-You enroll it once per PC. BootDeck makes the key on your server; it never leaves the server, and
+You enroll it once per PC. Boot-Anything makes the key on your server; it never leaves the server, and
 it is not in this repository.
 
 ```bash
-python3 -c 'from pathlib import Path; from bootdeck import secureboot; secureboot.create_key(Path("data/secureboot/key"))'
+python3 -c 'from pathlib import Path; from bootanything import secureboot; secureboot.create_key(Path("data/secureboot/key"))'
 ```
 
-The private key is `data/secureboot/key/bootdeck-key.pem`, readable only by the user that runs
-BootDeck. The certificate, `bootdeck.cer`, is public: PCs need it to check signatures.
+The private key is `data/secureboot/key/boot-anything-key.pem`, readable only by the user that runs
+Boot-Anything. The certificate, `boot-anything.cer`, is public: PCs need it to check signatures.
 
-BootDeck signs its own iPXE with that key as `bootdeck.efi`. There are two ways to make a PC trust
+Boot-Anything signs its own iPXE with that key as `boot-anything.efi`. There are two ways to make a PC trust
 it. Both need someone at the PC once.
 
 **Through the shim (MOK)**, which works on every PC that starts the signed iPXE:
 
 1. On a USB stick formatted as FAT, put these files from `data/tftp/signed/`: `snponly-shim.efi`
-   as `EFI/BOOT/BOOTX64.EFI`, `mmx64.efi` as `EFI/BOOT/mmx64.efi`, `bootdeck.efi` as
-   `EFI/BOOT/ipxe.efi`, and `bootdeck.cer` at the top.
+   as `EFI/BOOT/BOOTX64.EFI`, `mmx64.efi` as `EFI/BOOT/mmx64.efi`, `boot-anything.efi` as
+   `EFI/BOOT/ipxe.efi`, and `boot-anything.cer` at the top.
 2. Start the PC from the stick with Secure Boot on. A blue box says *ERROR, Verification failed:
    (0x1A) Security Violation*. Press Enter.
 3. *Shim UEFI key management* counts down from 10 seconds. Press any key before it ends, or the
    PC moves on to its next boot device and you have to start again.
 4. In *Perform MOK management*, choose *Enroll key from disk*.
-5. *Select Key* lists the disks; choose the stick, then `bootdeck.cer`.
+5. *Select Key* lists the disks; choose the stick, then `boot-anything.cer`.
 6. In *[Enroll MOK]*, choose *Continue*, and answer *Yes* to *Enroll the key(s)?*.
 7. Back in *Perform MOK management*, choose *Reboot*.
 8. Take the stick out. From now on the PC starts the graphical menu from the network, with
-   Secure Boot on. (Left in, the stick starts BootDeck's iPXE without a network.)
+   Secure Boot on. (Left in, the stick starts Boot-Anything's iPXE without a network.)
 
 The MOK way was tried end to end in a virtual PC. For db, the key was put into the virtual PC's
-list with a tool, not through a settings screen, and BootDeck's iPXE then started.
+list with a tool, not through a settings screen, and Boot-Anything's iPXE then started.
 
 **In the firmware's own list (db)**, if the firmware settings offer it: under Secure Boot, find
-*Key management*, *db* and *Append* or *Enroll from file*, and choose `bootdeck.cer`. Do not
+*Key management*, *db* and *Append* or *Enroll from file*, and choose `boot-anything.cer`. Do not
 replace the existing keys, or Windows stops starting.
 
 A PC that trusts this key starts anything the key signed. Keep the key private, and remove it from a
-PC you give away: from Linux on that PC, `sudo mokutil --delete bootdeck.cer` and confirm in the
+PC you give away: from Linux on that PC, `sudo mokutil --delete boot-anything.cer` and confirm in the
 blue screen at the next start (not tried), or delete it from the firmware's db list.
 
 ## Signing tool
 
-`bootdeck/secureboot.py` writes Authenticode signatures itself, in Python, and asks the `openssl`
+`bootanything/secureboot.py` writes Authenticode signatures itself, in Python, and asks the `openssl`
 command only to sign a hash with the key. That works with OpenSSL 3 on Linux and with LibreSSL,
 which macOS has. Its output is checked by `sbverify` from sbsigntools, and starts under Secure Boot
 in a virtual PC with the key in its db.

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build BootDeck's one-file Linux: kernel, initramfs and command line in one .efi file.
+"""Build Boot-Anything's one-file Linux: kernel, initramfs and command line in one .efi file.
 
 It starts from a USB stick, from the computer's own EFI partition, or from iPXE, joins the network
-by cable or Wi-Fi, and starts the systems of a BootDeck server with kexec. Everything in it comes
+by cable or Wi-Fi, and starts the systems of a Boot-Anything server with kexec. Everything in it comes
 from Alpine Linux packages, apart from the scripts in rootfs/ and the menu in bdmenu/.
 
-    linux/build.py                       build out/bootdeck-wifi.efi
+    linux/build.py                       build out/boot-anything-wifi.efi
     linux/build.py --key data/secureboot/key
                                          also sign it with that key, for Secure Boot
     linux/build.py --test-access-point   add a simulated Wi-Fi access point, for testing in QEMU
@@ -44,16 +44,16 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from bootdeck.secureboot import SecureBootError, find_key, sign_image  # noqa: E402
+from bootanything.secureboot import SecureBootError, find_key, sign_image  # noqa: E402
 
 ALPINE = "v3.25"
 MIRROR = "https://dl-cdn.alpinelinux.org/alpine"
 REPOSITORIES = ("main", "community")
 PACKAGE_LIST = HERE / "packages.txt"
 LOCK = HERE / "packages.lock"
-CACHE = Path(os.environ.get("BOOTDECK_LINUX_CACHE", HERE / "cache"))
+CACHE = Path(os.environ.get("BOOT_ANYTHING_LINUX_CACHE", HERE / "cache"))
 """Downloaded packages; about 450 MB."""
-OUTPUT = HERE / "out" / "bootdeck-wifi.efi"
+OUTPUT = HERE / "out" / "boot-anything-wifi.efi"
 SOURCE_DATE_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "1767225600"))  # 2026-01-01
 KERNEL_PACKAGE = "linux-lts"
 STUB = "usr/lib/systemd/boot/efi/linuxx64.efi.stub"
@@ -63,7 +63,7 @@ STUB = "usr/lib/systemd/boot/efi/linuxx64.efi.stub"
 COMMON_OPTIONS = "fbcon=nodefer rdinit=/init kexec_load_disabled=0"
 COMMAND_LINE = f"console=tty0 quiet loglevel=3 {COMMON_OPTIONS}"
 TEST_COMMAND_LINE = f"console=ttyS0 console=tty0 loglevel=6 {COMMON_OPTIONS}"
-USER_AGENT = "BootDeck (+https://github.com/leopck/bootdeck)"
+USER_AGENT = "Boot-Anything (+https://github.com/leopck/Boot-Anything)"
 TIMEOUT_S = 60
 
 # Kernel modules: everything under these paths, and what they depend on. Wi-Fi and wired network
@@ -488,7 +488,7 @@ def add_own_files(tree: Tree, test_access_point: bool) -> None:
     root = HERE / "rootfs"
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root).as_posix()
-        if path.is_file() and (test_access_point or not relative.startswith("bin/bootdeck-test")):
+        if path.is_file() and (test_access_point or not relative.startswith("bin/boot-anything-test")):
             tree.add(relative, path.read_bytes(), 0o755 if os.access(path, os.X_OK) else 0o644)
 
 
@@ -567,7 +567,7 @@ def add_sections(stub: bytes, sections: list[tuple[str, bytes]]) -> bytes:
 
 
 def os_release(kernel_version: str) -> bytes:
-    return (f'NAME="BootDeck Wi-Fi"\nID=bootdeck-wifi\nPRETTY_NAME="BootDeck Wi-Fi (Alpine Linux {ALPINE}, '
+    return (f'NAME="Boot-Anything Wi-Fi"\nID=boot-anything-wifi\nPRETTY_NAME="Boot-Anything Wi-Fi (Alpine Linux {ALPINE}, '
             f'kernel {kernel_version})"\n').encode()
 
 
@@ -578,7 +578,7 @@ def licences(infos: dict[str, dict[str, str]], used: list[str]) -> bytes:
     lines = ["Files in this initramfs come from these Alpine Linux packages, under these licences.",
              "Their sources are at https://gitlab.alpinelinux.org/alpine/aports and the projects' own sites.", ""]
     lines += [f"{name} {infos[name]['pkgver']}: {infos[name]['license']}" for name in used]
-    lines += ["", "bdmenu, the scripts in /init and /bin/bootdeck-wifi: BootDeck, GPL-2.0-or-later.",
+    lines += ["", "bdmenu, the scripts in /init and /bin/boot-anything-wifi: Boot-Anything, GPL-2.0-or-later.",
               "The menu's fonts: Figtree and JetBrains Mono, SIL Open Font License 1.1."]
     return ("\n".join(lines) + "\n").encode()
 
@@ -640,9 +640,9 @@ def build(output: Path, key_folder: Path | None, test_access_point: bool, makers
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build BootDeck's one-file Linux for starting over Wi-Fi.")
+    parser = argparse.ArgumentParser(description="Build Boot-Anything's one-file Linux for starting over Wi-Fi.")
     parser.add_argument("--output", type=Path, default=OUTPUT, help="the .efi file to write (default: %(default)s)")
-    parser.add_argument("--key", type=Path, help="sign with the key in this folder, made by BootDeck")
+    parser.add_argument("--key", type=Path, help="sign with the key in this folder, made by Boot-Anything")
     parser.add_argument("--test-access-point", action="store_true",
                         help="add a simulated access point and serial output, for tests in QEMU")
     parser.add_argument("--wifi", default=",".join(VENDOR_NAMES),

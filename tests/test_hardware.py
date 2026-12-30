@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
-from bootdeck import hardware
-from bootdeck.hardware import Content, HardwareStore, Health, ReportError, Severity
+from bootanything import hardware
+from bootanything.hardware import Content, HardwareStore, Health, ReportError, Severity
 
 MAC = "52:54:00:12:34:56"
 
@@ -16,10 +16,10 @@ MAC = "52:54:00:12:34:56"
 def make_report(memory: tuple[str, ...] = ("A1", "A2"), disks: tuple[str, ...] = ("nvme", "sata"),
                 nvme_health: str = "ok", bios: str = "1.07", serial: str = "PC-0001") -> str:
     lines = [
-        "bootdeck-hardware 1",
-        f"system\tmaker=BootDeck Lab\tmodel=Test PC 3000\tserial={serial}\tuuid=6e0d9f3c-1d2b-4c51-9b7e-0123456789ab",
-        "board\tmaker=BootDeck Lab\tmodel=Board Z1\tserial=MB-0001",
-        f"bios\tvendor=BootDeck Lab BIOS\tversion={bios}\tdate=11/02/2026",
+        "boot-anything-hardware 1",
+        f"system\tmaker=Boot-Anything Lab\tmodel=Test PC 3000\tserial={serial}\tuuid=6e0d9f3c-1d2b-4c51-9b7e-0123456789ab",
+        "board\tmaker=Boot-Anything Lab\tmodel=Board Z1\tserial=MB-0001",
+        f"bios\tvendor=Boot-Anything Lab BIOS\tversion={bios}\tdate=11/02/2026",
         "cpu\tsocket=CPU 0\tmodel=Intel Core i5-12400\tcores=6\tthreads=12\tmax_mhz=4400",
     ]
     slots = {"A1": ("8192", "Kingston", "KS0001"), "A2": ("8192", "Kingston", "KS0002"),
@@ -51,7 +51,7 @@ def make_report(memory: tuple[str, ...] = ("A1", "A2"), disks: tuple[str, ...] =
 class ReadReportTest(unittest.TestCase):
     def test_reads_every_part(self) -> None:
         report = hardware.parse_report(make_report(memory=("A1", "B1"), disks=("nvme", "sata", "usb")))
-        self.assertEqual(("BootDeck Lab", "Test PC 3000", "PC-0001", "1.07"),
+        self.assertEqual(("Boot-Anything Lab", "Test PC 3000", "PC-0001", "1.07"),
                          (report.system.maker, report.system.model, report.system.serial, report.system.bios_version))
         self.assertEqual(("Board Z1", "Intel Core i5-12400", 6),
                          (report.system.board_model, report.processors[0].model, report.processors[0].cores))
@@ -76,7 +76,7 @@ class ReadReportTest(unittest.TestCase):
         good = make_report()
         for bad, reason in (
             (good.replace("end\n", ""), "ends early"),
-            (good.replace("bootdeck-hardware 1", "bootdeck-hardware 2"), "header"),
+            (good.replace("boot-anything-hardware 1", "boot-anything-hardware 2"), "header"),
             (good.replace("bytes=512110190592", "bytes=-5"), "number"),
             (good.replace("model=Test PC 3000", "model=" + "x" * 65), "too long"),
             (good.replace("model=Test PC 3000", "model=Test\x07PC"), "unusual"),
@@ -184,7 +184,7 @@ class StoreTest(unittest.TestCase):
     def test_a_damaged_file_counts_as_no_report(self) -> None:
         self.store.record(MAC, make_report())
         next(self.folder.glob("*.json")).write_text("{")
-        with self.assertLogs("bootdeck.hardware", "WARNING"):
+        with self.assertLogs("bootanything.hardware", "WARNING"):
             self.assertIsNone(self.store.get(MAC))
 
     def test_refuses_addresses_that_are_not_network_addresses(self) -> None:

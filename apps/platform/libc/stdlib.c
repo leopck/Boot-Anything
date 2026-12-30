@@ -48,7 +48,7 @@ void abort(void)
 	platform_fail("The app stopped because of an error in its program.");
 }
 
-void __bootdeck_assert_failed(const char *condition, const char *file, int line)
+void __boot_anything_assert_failed(const char *condition, const char *file, int line)
 {
 	char message[256];
 	snprintf(message, sizeof(message), "The app stopped because of an error in its program:\n%s, line %d: %s",

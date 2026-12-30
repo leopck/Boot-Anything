@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck start.sh ipxe/build.sh apps/build.sh tests/boot.sh linux/rootfs/bin/bootdeck-wifi linux/rootfs/bin/bootdeck-test-ap
-      - run: for file in bootdeck/web/*.js; do cp "$file" "$RUNNER_TEMP/check.mjs"; node --check "$RUNNER_TEMP/check.mjs"; done
+      - run: shellcheck start.sh ipxe/build.sh apps/build.sh tests/boot.sh linux/rootfs/bin/boot-anything-wifi linux/rootfs/bin/boot-anything-test-ap
+      - run: for file in bootanything/web/*.js; do cp "$file" "$RUNNER_TEMP/check.mjs"; node --check "$RUNNER_TEMP/check.mjs"; done
 
   boot:
     name: Start a virtual PC
@@ -40,12 +40,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t bootdeck .
+      - run: docker build -t boot-anything .
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf dnsmasq-base netcat-openbsd
-      - run: sudo env OUTPUT=/tmp/bootdeck-boot tests/boot.sh ubuntu ready
-      - run: sudo env OUTPUT=/tmp/bootdeck-boot-bios FIRMWARE=bios tests/boot.sh memtest started
+      - run: sudo env OUTPUT=/tmp/boot-anything-boot tests/boot.sh ubuntu ready
+      - run: sudo env OUTPUT=/tmp/boot-anything-boot-bios FIRMWARE=bios tests/boot.sh memtest started
       - if: failure()
-        run: sudo tail -n 60 /tmp/bootdeck-boot*/*.log
+        run: sudo tail -n 60 /tmp/boot-anything-boot*/*.log
 
   tools:
     name: Tests that need a compiler

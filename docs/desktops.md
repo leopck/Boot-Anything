@@ -26,7 +26,7 @@ Many PCs can start the same Windows 11 from your server, as in a cyber cafe or a
 
 ## Make the first Windows
 
-1. Add **Windows 11** under **Settings**, and give BootDeck Microsoft's ISO as described in [Install Windows 11](windows.md).
+1. Add **Windows 11** under **Settings**, and give Boot-Anything Microsoft's ISO as described in [Install Windows 11](windows.md).
 2. Start one of the PCs from the network, so that it shows up on the dashboard.
 3. Under **Desktops**, open **Add Windows or a game disk**. Choose a name, the edition, the size and that PC. The size is only a limit: the server stores what is really used.
 4. Restart the PC and start it from the network. It prepares the disk by itself and restarts, which takes 10 to 30 minutes. The dashboard shows each step.
@@ -51,7 +51,7 @@ For films and music, an ordinary shared folder is simpler, because everybody onl
 3. Install, update or configure what you want. You can restart as often as you need.
 4. Shut the PC down. Then press **Save changes**, or **Throw changes away**.
 
-PCs that are running stay on their version until they restart. If a new version causes trouble, **Back to version …** removes it. BootDeck keeps the last five versions and combines older ones.
+PCs that are running stay on their version until they restart. If a new version causes trouble, **Back to version …** removes it. Boot-Anything keeps the last five versions and combines older ones.
 
 ## PCs of another kind
 
@@ -73,7 +73,7 @@ If Windows has no driver for an adapter, unpack the driver from the maker, put t
 
 ## Safety
 
-- BootDeck gives a PC its disks only if the request comes from the network address that belongs to that PC. Somebody on the same network who can fake that address could still get in, so use this on networks that you trust.
+- Boot-Anything gives a PC its disks only if the request comes from the network address that belongs to that PC. Somebody on the same network who can fake that address could still get in, so use this on networks that you trust.
 - The disks travel over the network without encryption.
 - The server listens on TCP port 3260 for the disks, and on 4450 for Microsoft's setup files. Both have to be open in the server's firewall.
 
@@ -87,6 +87,6 @@ flowchart BT
     V2 --> C["The PC that changes the image:<br/>kept, and saved as version 3"]
 ```
 
-An image is a stack of layers. Each layer holds only the blocks that differ from the layers below it, so starting a PC and saving a version take no copying. [`layers.py`](../bootdeck/layers.py) does this, [`iscsi.py`](../bootdeck/iscsi.py) and [`scsi.py`](../bootdeck/scsi.py) present the result as a disk on the network, and [`images.py`](../bootdeck/images.py) keeps track of versions and PCs.
+An image is a stack of layers. Each layer holds only the blocks that differ from the layers below it, so starting a PC and saving a version take no copying. [`layers.py`](../bootanything/layers.py) does this, [`iscsi.py`](../bootanything/iscsi.py) and [`scsi.py`](../bootanything/scsi.py) present the result as a disk on the network, and [`images.py`](../bootanything/images.py) keeps track of versions and PCs.
 
-iPXE attaches the disk and starts Windows from it. Windows learns the address of its disk from iPXE, through a table in memory that it has read for this purpose since Windows Vista (iBFT). It then needs its own network driver at the very beginning. Microsoft's setup arranges that when it installs to a network disk, and [`prepare.py`](../bootdeck/prepare.py) does the same steps with Microsoft's tools: it marks network adapters as needed for starting, lets DISM set up the driver, and adds the adapter of the PC.
+iPXE attaches the disk and starts Windows from it. Windows learns the address of its disk from iPXE, through a table in memory that it has read for this purpose since Windows Vista (iBFT). It then needs its own network driver at the very beginning. Microsoft's setup arranges that when it installs to a network disk, and [`prepare.py`](../bootanything/prepare.py) does the same steps with Microsoft's tools: it marks network adapters as needed for starting, lets DISM set up the driver, and adds the adapter of the PC.

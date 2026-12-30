@@ -11,14 +11,14 @@ Start with the dashboard. It shows the last step each computer reached, and a hi
 | Network boot needs administrator rights | Run `./start.sh` in a terminal window and type your password there. |
 | This server's network connection is down | Check the cable or Wi-Fi of the server. |
 
-**"Stopped on a different network"** means that the server's router has changed. BootDeck never answers on a network that you did not choose. Press **Use this network** if the change is right.
+**"Stopped on a different network"** means that the server's router has changed. Boot-Anything never answers on a network that you did not choose. Press **Use this network** if the change is right.
 
 ## The computer never appears on the dashboard
 
 1. Check the cable. The network port should have a light on both ends.
-2. Choose the **IPv4** network entry. BootDeck does not answer IPv6.
+2. Choose the **IPv4** network entry. Boot-Anything does not answer IPv6.
 3. Check that the computer and the server use the same router. Guest networks and some mesh systems keep devices apart.
-4. Allow BootDeck through the server's firewall: UDP ports 67, 69 and 4011, and TCP ports 8080 and, for Windows, 4450 and 3260. With `ufw`:
+4. Allow Boot-Anything through the server's firewall: UDP ports 67, 69 and 4011, and TCP ports 8080 and, for Windows, 4450 and 3260. With `ufw`:
 
    ```bash
    sudo ufw allow 67,69,4011/udp
@@ -29,7 +29,7 @@ Start with the dashboard. It shows the last step each computer reached, and a hi
 
 ## The computer appears, but the menu does not open
 
-**The most common cause is Secure Boot.** Turn it off in the BIOS settings, or [let BootDeck work with it](secure-boot.md). Some computers say `Blocked by the current security policy`, others return to their boot menu without a word.
+**The most common cause is Secure Boot.** Turn it off in the BIOS settings, or [let Boot-Anything work with it](secure-boot.md). Some computers say `Blocked by the current security policy`, others return to their boot menu without a word.
 
 If Secure Boot is off, a firewall may block TCP port 8080 on the server.
 
@@ -61,7 +61,7 @@ In the boot menu, open **Repair**, then **If a system freezes**, and try these i
 
 - **A download is slow or fails:** systems come from their projects' own servers. Press **Try again**; it continues where it stopped.
 - **"Does not match its published checksum":** the file was damaged or changed on the way, and has been deleted. Try again.
-- **"The download page has changed":** update BootDeck.
+- **"The download page has changed":** update Boot-Anything.
 
 ## Reporting a problem
 

@@ -5,9 +5,9 @@ from __future__ import annotations
 import socket
 import unittest
 
-from bootdeck import wake
-from bootdeck.network import Interface
-from bootdeck.wake import WakeError
+from bootanything import wake
+from bootanything.network import Interface
+from bootanything.wake import WakeError
 
 
 def loopback() -> Interface:

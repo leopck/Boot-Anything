@@ -21,7 +21,7 @@ static const char HELP[] =
 	"Select, Esc comes back here.";
 static const char SAVES[] = "Saved games last until you leave the Game Boy.";
 static const char NO_GAMES[] =
-	"There are no games yet. Copy .gb files into BootDeck's Game Boy folder, or next to gameboy.efi "
+	"There are no games yet. Copy .gb files into Boot-Anything's Game Boy folder, or next to gameboy.efi "
 	"on a USB stick.";
 
 struct chooser {

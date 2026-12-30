@@ -1,6 +1,6 @@
 /* The few mathematical functions that the processor computes by itself. */
-#ifndef BOOTDECK_MATH_H
-#define BOOTDECK_MATH_H
+#ifndef BOOT_ANYTHING_MATH_H
+#define BOOT_ANYTHING_MATH_H
 
 #define M_PI 3.14159265358979323846
 

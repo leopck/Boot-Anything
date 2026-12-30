@@ -11,8 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from bootdeck import autoinstall, hardware
-from bootdeck.autoinstall import AutoInstalls, DiskChoice, Progress, Refusal, RuleError
+from bootanything import autoinstall, hardware
+from bootanything.autoinstall import AutoInstalls, DiskChoice, Progress, Refusal, RuleError
 from tests.test_hardware import make_report
 
 MAC = "52:54:00:12:34:56"
@@ -102,7 +102,7 @@ class RuleTest(unittest.TestCase):
 
     def test_matches_with_wildcards_and_without_case(self) -> None:
         report = hardware.parse_report(make_report())
-        match = autoinstall.parse_rule(rule_values(maker="bootdeck*", model="test pc ????")).match
+        match = autoinstall.parse_rule(rule_values(maker="boot-anything*", model="test pc ????")).match
         self.assertTrue(match.matches(MAC, report))
         self.assertFalse(match.matches(MAC, None))
         self.assertTrue(autoinstall.parse_rule(rule_values(model="", mac="52:54:00:*")).match.matches(MAC, None))
@@ -219,7 +219,7 @@ class AutoInstallsTest(unittest.TestCase):
         self.assertTrue(AutoInstalls(self.path, self.clock).state()["rules"][0]["is_enabled"])
         self.assertEqual(0o600, self.path.stat().st_mode & 0o777)
         self.path.write_text("{")
-        with self.assertLogs("bootdeck.autoinstall", "WARNING"):
+        with self.assertLogs("bootanything.autoinstall", "WARNING"):
             self.assertEqual([], AutoInstalls(self.path, self.clock).state()["rules"])
 
     def test_the_dashboard_never_sees_the_hash(self) -> None:
@@ -292,7 +292,7 @@ class CheckScriptTest(unittest.TestCase):
         script = self.root / "check.sh"
         script.write_text(autoinstall.render_check(rule, "http://127.0.0.1:9/boot", MAC))
         done = subprocess.run(["sh", str(script)], capture_output=True, text=True, timeout=20,
-                              env={**os.environ, "BOOTDECK_ROOT": str(self.root), "PATH": "/usr/bin:/bin"})
+                              env={**os.environ, "BOOT_ANYTHING_ROOT": str(self.root), "PATH": "/usr/bin:/bin"})
         return done.returncode, done.stdout.strip() or done.stderr.strip()
 
     def test_picks_the_largest_empty_disk_and_skips_usb(self) -> None:

@@ -1,10 +1,10 @@
 services:
-  bootdeck:
-    image: ghcr.io/leopck/bootdeck:latest
+  boot-anything:
+    image: ghcr.io/leopck/boot-anything:latest
     build: .
-    container_name: bootdeck
+    container_name: boot-anything
     restart: unless-stopped
-    # Computers find BootDeck with broadcasts, which only reach the host's own network.
+    # Computers find Boot-Anything with broadcasts, which only reach the host's own network.
     network_mode: host
     cap_add:
       - NET_ADMIN # dnsmasq needs it to answer computers that have no address yet
@@ -12,4 +12,4 @@ services:
       - ./data:/data
     environment:
       # The website and the boot files use this port.
-      BOOTDECK_PORT: ${BOOTDECK_PORT:-8080}
+      BOOT_ANYTHING_PORT: ${BOOT_ANYTHING_PORT:-8080}

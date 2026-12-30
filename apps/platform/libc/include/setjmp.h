@@ -1,5 +1,5 @@
-#ifndef BOOTDECK_SETJMP_H
-#define BOOTDECK_SETJMP_H
+#ifndef BOOT_ANYTHING_SETJMP_H
+#define BOOT_ANYTHING_SETJMP_H
 
 /* rbx, rbp, r12 to r15, the stack pointer and the return address. */
 typedef unsigned long long jmp_buf[8];

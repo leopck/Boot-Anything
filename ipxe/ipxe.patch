@@ -6,7 +6,7 @@ index 8ab775893..20aa4ba37 100644
  SRCDIRS		+= tests tests/wycheproof
  SRCDIRS		+= crypto crypto/mishmash
  SRCDIRS		+= hci hci/commands hci/tui
-+SRCDIRS		+= bootdeck
++SRCDIRS		+= bootanything
  SRCDIRS		+= hci/mucurses hci/mucurses/widgets
  SRCDIRS		+= hci/keymap
  SRCDIRS		+= usr
@@ -78,7 +78,7 @@ index 1995b8cd4..dbd809cf1 100644
  #include <config/console.h>
  #include <config/sideband.h>
  #include <config/settings.h>
-+#include <config/bootdeck.h>
++#include <config/bootanything.h>
  
  /** @file
   *

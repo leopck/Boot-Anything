@@ -1,5 +1,5 @@
 /*
- * bdmenu: draws one page of BootDeck's Wi-Fi menu on the Linux frame buffer, with the look of
+ * bdmenu: draws one page of Boot-Anything's Wi-Fi menu on the Linux frame buffer, with the look of
  * ipxe/menu_gui.c, and prints what the person chose.
  *
  *   bdmenu PAGE_FILE     draw the page, wait for the answer, print it on standard output

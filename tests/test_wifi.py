@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bootdeck import catalog, menu, settings, wifi
+from bootanything import catalog, menu, settings, wifi
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linux"))
 import build  # noqa: E402  (linux/build.py)
@@ -71,7 +71,7 @@ class WifiJsonTest(unittest.TestCase):
         self.assertNotIn("${", system["args"])
         paths = {f["path"] for f in system["files"]}
         self.assertIn(wifi.ROOT_IMAGE, paths)
-        root_unit = next(f["text"] for f in system["files"] if f["path"].endswith("bootdeck-root.service"))
+        root_unit = next(f["text"] for f in system["files"] if f["path"].endswith("boot-anything-root.service"))
         self.assertIn(wifi.ROOT_IMAGE, root_unit)
 
     def test_keeps_the_extra_options_of_the_older_ubuntu(self) -> None:

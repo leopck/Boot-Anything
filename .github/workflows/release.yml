@@ -1,6 +1,6 @@
 name: Release
 
-# When a version is tagged, publishes ghcr.io/leopck/bootdeck for Intel, AMD and Arm servers, and
+# When a version is tagged, publishes ghcr.io/leopck/boot-anything for Intel, AMD and Arm servers, and
 # attaches the Linux for Wi-Fi to the release. Started by hand, it builds both and publishes nothing.
 on:
   workflow_dispatch:
@@ -22,13 +22,13 @@ jobs:
       - run: |
           sudo ln -s /usr/bin/gcc /usr/local/bin/x86_64-linux-gnu-gcc || true
           linux/build.py
-      - run: tests/start_wifi_file.py linux/out/bootdeck-wifi.efi
+      - run: tests/start_wifi_file.py linux/out/boot-anything-wifi.efi
       - if: github.ref_type == 'tag'
         run: gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
       - if: github.ref_type == 'tag'
-        run: gh release upload "$GITHUB_REF_NAME" linux/out/bootdeck-wifi.efi --clobber
+        run: gh release upload "$GITHUB_REF_NAME" linux/out/boot-anything-wifi.efi --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 

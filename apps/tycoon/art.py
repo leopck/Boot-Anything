@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""
-
-from __future__ import annotationsDraw LAN Lounge's floor tiles, walls, furniture and people into art.c, next to this script.
+"""Draw LAN Lounge's floor tiles, walls, furniture and people into art.c, next to this script.
 
 Usage: art.py [PREVIEW_PNG]
 

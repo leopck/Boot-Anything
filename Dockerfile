@@ -1,4 +1,4 @@
-# BootDeck for Linux servers. 7zip and samba are for Windows, openssl is for Secure Boot. It must share the host's network: see compose.yaml.
+# Boot-Anything for Linux servers. 7zip and samba are for Windows, openssl is for Secure Boot. It must share the host's network: see compose.yaml.
 FROM python:3.13-slim-trixie
 
 RUN apt-get update \
@@ -8,15 +8,15 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY LICENSE ./
-COPY bootdeck ./bootdeck
-RUN python -m compileall -q bootdeck
+COPY bootanything ./bootanything
+RUN python -m compileall -q bootanything
 
-ENV BOOTDECK_CONTAINER=1 \
-    BOOTDECK_DATA=/data \
+ENV BOOT_ANYTHING_CONTAINER=1 \
+    BOOT_ANYTHING_DATA=/data \
     PYTHONUNBUFFERED=1
 VOLUME /data
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-    CMD ["python", "-c", "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ.get('BOOTDECK_PORT', '8080') + '/health', timeout=4)"]
+    CMD ["python", "-c", "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ.get('BOOT_ANYTHING_PORT', '8080') + '/health', timeout=4)"]
 
-CMD ["python", "-m", "bootdeck"]
+CMD ["python", "-m", "bootanything"]

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bootdeck import catalog, menu, remote, settings
+from bootanything import catalog, menu, remote, settings
 
 MAC = "52-54-00-12-34-56"
 
@@ -58,7 +58,7 @@ class LinksTest(unittest.TestCase):
                 request = self.links.open(f"/remote/{token}/boot/{rest}")
                 self.assertIsNotNone(request)
                 self.assertEqual(request.boot_path, f"/boot/{rest}")
-        refused = [f"from/{MAC}/windows/bootdeck.cmd", f"from/{MAC}/images/0a1b/start.ipxe",
+        refused = [f"from/{MAC}/windows/boot-anything.cmd", f"from/{MAC}/images/0a1b/start.ipxe",
                    f"from/{MAC}/systems/windows/wimboot", f"from/{MAC}/systems/debian-live/vmlinuz",
                    f"from/{MAC}/systems/ubuntu/../../remote.json", "snponly.efi", "undionly.kpxe", ""]
         for rest in refused:
@@ -102,20 +102,20 @@ class LinksTest(unittest.TestCase):
     def test_firmware_https_boot_gets_a_script_that_uses_only_its_own_link(self):
         link = self.links.create("Office")
         self.assertIsNone(self.links.render_autoexec(link))
-        self.links.set_address("https://bootdeck.example.ts.net")
+        self.links.set_address("https://boot-anything.example.ts.net")
         script = self.links.render_autoexec(link)
-        self.assertIn(f"set base https://bootdeck.example.ts.net/remote/{link.token}/boot", script)
+        self.assertIn(f"set base https://boot-anything.example.ts.net/remote/{link.token}/boot", script)
         self.assertNotIn("proxydhcp", script)
         self.assertNotIn("http://", script)
 
     def test_the_address_must_be_https_without_a_path(self):
-        self.links.set_address("https://bootdeck.example.ts.net/")
-        self.assertEqual(remote.RemoteLinks(self.path).address, "https://bootdeck.example.ts.net")
+        self.links.set_address("https://boot-anything.example.ts.net/")
+        self.assertEqual(remote.RemoteLinks(self.path).address, "https://boot-anything.example.ts.net")
         link = self.links.create("Office")
         self.assertEqual(link.base(self.links.address),
-                         f"https://bootdeck.example.ts.net/remote/{link.token}/boot")
-        for address in ("http://bootdeck.example.org", "https://bootdeck.example.org/boot",
-                        "https://user@bootdeck.example.org", "https://boot deck.org", "bootdeck.example.org"):
+                         f"https://boot-anything.example.ts.net/remote/{link.token}/boot")
+        for address in ("http://boot-anything.example.org", "https://boot-anything.example.org/boot",
+                        "https://user@boot-anything.example.org", "https://boot deck.org", "boot-anything.example.org"):
             with self.subTest(address=address), self.assertRaises(remote.RemoteError):
                 self.links.set_address(address)
 

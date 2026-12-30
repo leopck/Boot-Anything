@@ -1,7 +1,7 @@
 # Apps
 
 Programs that start straight from the boot menu, with no operating system: Doom, a Game Boy, and
-games of BootDeck's own. Each is one UEFI program for x86-64 (`NAME.efi`). iPXE starts it with
+games of Boot-Anything's own. Each is one UEFI program for x86-64 (`NAME.efi`). iPXE starts it with
 `chain`, and the menu comes back when it ends. The same file also starts from a USB stick.
 [docs/apps.md](../docs/apps.md) is for the people who play them.
 
@@ -26,7 +26,7 @@ Linux, `gcc-x86-64-linux-gnu` on an Arm Linux, `brew install x86_64-elf-gcc` on 
 | `platform/fetch_files.py` | Downloads the files listed in `APP/files.json` and checks their SHA-256 |
 | `doom/` | [doomgeneric](https://github.com/ozkl/doomgeneric) (GPL-2.0), fetched at a fixed commit and changed by `doom.patch` |
 | `gameboy/` | A game list and the [Peanut-GB](https://github.com/deltabeard/Peanut-GB) emulator (MIT), fetched at a fixed commit |
-| `common/` | Drawing and fonts shared by BootDeck's own games |
+| `common/` | Drawing and fonts shared by Boot-Anything's own games |
 
 ## Add an app
 

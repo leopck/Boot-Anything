@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bootdeck import rules
-from bootdeck.rules import OneTimeStarts, StartError, Target, TargetKind
+from bootanything import rules
+from bootanything.rules import OneTimeStarts, StartError, Target, TargetKind
 
 MAC = "52:54:00:12:34:56"
 
@@ -79,7 +79,7 @@ class OneTimeStartsTest(unittest.TestCase):
         self.starts.cancel(MAC)
         self.assertIsNone(self.starts.take(MAC))
 
-    def test_survives_a_restart_of_bootdeck_including_being_used(self) -> None:
+    def test_survives_a_restart_of_boot_anything_including_being_used(self) -> None:
         self.starts.plan(MAC, Target.parse("image:ab12"))
         self.assertEqual("image:ab12", OneTimeStarts(self.path, self.clock).list()[0]["target"])
         self.starts.take(MAC)
@@ -87,7 +87,7 @@ class OneTimeStartsTest(unittest.TestCase):
 
     def test_a_damaged_file_means_nothing_is_planned(self) -> None:
         self.path.write_text('[{"mac": "../x"}]')
-        with self.assertLogs("bootdeck.rules", "WARNING"):
+        with self.assertLogs("bootanything.rules", "WARNING"):
             self.assertEqual([], OneTimeStarts(self.path, self.clock).list())
 
     def test_refuses_a_countdown_nobody_could_stop(self) -> None:

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the apps that start from the boot menu without an operating system, as UEFI programs for
-# x86-64, into ../bootdeck/boot/apps/NAME.efi. Works on Linux and macOS, and needs python3, make and a compiler for
+# x86-64, into ../bootanything/boot/apps/NAME.efi. Works on Linux and macOS, and needs python3, make and a compiler for
 # x86-64:
 #
 #   Debian, Ubuntu   sudo apt install make gcc   (on Arm: gcc-x86-64-linux-gnu)
@@ -15,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 BUILD=build
-OUTPUT=../bootdeck/boot/apps
+OUTPUT=../bootanything/boot/apps
 
 die() { echo "error: $*" >&2; exit 1; }
 

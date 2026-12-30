@@ -1,6 +1,6 @@
 /* The C library's text and memory functions, for apps ported from elsewhere. */
-#ifndef BOOTDECK_STRING_H
-#define BOOTDECK_STRING_H
+#ifndef BOOT_ANYTHING_STRING_H
+#define BOOT_ANYTHING_STRING_H
 
 #include <stddef.h>
 

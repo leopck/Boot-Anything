@@ -1,8 +1,8 @@
 /* Turns what UEFI firmware reports about the keyboard into the presses and releases of
  * platform.h. It knows nothing about UEFI calls, so that the tests can run it on any computer. */
 
-#ifndef BOOTDECK_KEYS_H
-#define BOOTDECK_KEYS_H
+#ifndef BOOT_ANYTHING_KEYS_H
+#define BOOT_ANYTHING_KEYS_H
 
 #include "platform.h"
 
@@ -54,4 +54,4 @@ void keys_modifiers(struct keys *keys, unsigned int held, enum keys_modifier_sou
 
 bool keys_next(struct keys *keys, uint64_t now_ms, struct platform_event *event);
 
-#endif /* BOOTDECK_KEYS_H */
+#endif /* BOOT_ANYTHING_KEYS_H */

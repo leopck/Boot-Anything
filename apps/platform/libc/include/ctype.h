@@ -1,6 +1,6 @@
 /* Character classes, for ASCII only. */
-#ifndef BOOTDECK_CTYPE_H
-#define BOOTDECK_CTYPE_H
+#ifndef BOOT_ANYTHING_CTYPE_H
+#define BOOT_ANYTHING_CTYPE_H
 
 static inline int isdigit(int c) { return c >= '0' && c <= '9'; }
 static inline int isupper(int c) { return c >= 'A' && c <= 'Z'; }

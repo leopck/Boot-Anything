@@ -6,7 +6,7 @@ menu comes back.
 
 ## Sundown Rally and LAN Lounge
 
-Both were made for BootDeck and are part of it. In **Sundown Rally** you race three opponents along
+Both were made for Boot-Anything and are part of it. In **Sundown Rally** you race three opponents along
 roads through the desert, the coast and the night. In **LAN Lounge** you run a cyber cafe: buy PCs,
 set the price, keep the guests happy. Each shows its keys on the screen.
 
@@ -18,7 +18,7 @@ set the price, keep the guests happy. Each shows its keys on the screen.
 
 <img src="images/doom.gif" width="480" alt="Doom with the levels of Freedoom">
 
-BootDeck plays [Freedoom: Phase 1](https://freedoom.github.io), a free game made for the Doom
+Boot-Anything plays [Freedoom: Phase 1](https://freedoom.github.io), a free game made for the Doom
 engine. If you own Doom, put your `doom.wad` or `doom1.wad` into the folder
 `data/games/doom` on the server, and the computer plays that instead.
 
@@ -57,7 +57,7 @@ The list shows every game on the server; choose one with the arrows and Enter.
 - Saved games last until you leave the Game Boy. Then they are gone, because the server cannot
   receive them.
 
-These games come with BootDeck, each from its own project:
+These games come with Boot-Anything, each from its own project:
 
 | Game | By | Licence |
 |---|---|---|
@@ -67,8 +67,8 @@ These games come with BootDeck, each from its own project:
 
 ## From a USB stick
 
-The games work without BootDeck too. On a FAT-formatted stick, copy one of the files from
-`bootdeck/boot/apps`, such as `doom.efi`, to
+The games work without Boot-Anything too. On a FAT-formatted stick, copy one of the files from
+`bootanything/boot/apps`, such as `doom.efi`, to
 `EFI/BOOT/BOOTX64.EFI`, and the game files next to it: `freedoom1.wad` for Doom, `.gb` files for
 the Game Boy. Choose the stick in the computer's boot menu, with Secure Boot turned off.
 

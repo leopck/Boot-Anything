@@ -1,5 +1,5 @@
-#ifndef BOOTDECK_LIMITS_H
-#define BOOTDECK_LIMITS_H
+#ifndef BOOT_ANYTHING_LIMITS_H
+#define BOOT_ANYTHING_LIMITS_H
 
 /* GCC's own limits.h may ask for the one of the system's C library, which apps do not have. */
 

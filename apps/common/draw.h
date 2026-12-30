@@ -10,7 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* BootDeck's colours (ipxe/menu_gui.c). */
+/* Boot-Anything's colours (ipxe/menu_gui.c). */
 #define COLOUR_BACKGROUND 0x0e1214
 #define COLOUR_TEXT 0xece9e2
 #define COLOUR_MUTED 0x8e9a9e

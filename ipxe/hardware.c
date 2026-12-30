@@ -1,5 +1,5 @@
 /*
- * The "hardware" command: what is inside this computer, posted to BootDeck.
+ * The "hardware" command: what is inside this computer, posted to Boot-Anything.
  *
  *   hardware [--timeout <ms>] <uri>
  *
@@ -7,12 +7,12 @@
  * firmware offers through Block I/O, and every network adapter with Simple Network, and posts
  * them to <uri> as the form field "report". The report is plain text, one record per line:
  *
- *   bootdeck-hardware 1
+ *   boot-anything-hardware 1
  *   <record><TAB>key=value<TAB>key=value...
  *   end
  *
  * Records are system, board, bios, cpu, memory, disk, nic and probe. Values are printable
- * ASCII without tabs, at most VALUE_MAX characters. bootdeck/hardware.py reads this format.
+ * ASCII without tabs, at most VALUE_MAX characters. bootanything/hardware.py reads this format.
  *
  * Disks are only read, never written: the firmware's cached identify data, an NVMe Identify
  * and SMART log, an ATA SMART RETURN STATUS, and one read of the first 64 kB to tell a blank
@@ -49,7 +49,7 @@
 
 FILE_LICENCE ( GPL2_OR_LATER_OR_UBDL );
 
-/** Largest report; bootdeck/hardware.py accepts up to 32 kB */
+/** Largest report; bootanything/hardware.py accepts up to 32 kB */
 #define REPORT_MAX 16384
 
 /** Longest value, in characters */
@@ -71,7 +71,7 @@ FILE_LICENCE ( GPL2_OR_LATER_OR_UBDL );
 #define POST_TIMEOUT_MS 3000
 
 /** Name of the parameter list that carries the report */
-#define PARAMS_NAME "bootdeck-hardware"
+#define PARAMS_NAME "boot-anything-hardware"
 
 /* SMBIOS structure types and offsets, from the SMBIOS 3.6 specification */
 #define SMBIOS_BIOS 0
@@ -1047,7 +1047,7 @@ static void write_report ( struct report *report ) {
 
 	report->len = 0;
 	report->truncated = 0;
-	record_start ( report, "bootdeck-hardware 1" );
+	record_start ( report, "boot-anything-hardware 1" );
 	record_end ( report );
 	report_system ( report );
 	report_processors ( report );

@@ -1,5 +1,5 @@
-#ifndef BOOTDECK_INTTYPES_H
-#define BOOTDECK_INTTYPES_H
+#ifndef BOOT_ANYTHING_INTTYPES_H
+#define BOOT_ANYTHING_INTTYPES_H
 
 #include <stdint.h>
 

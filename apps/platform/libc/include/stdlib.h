@@ -1,5 +1,5 @@
-#ifndef BOOTDECK_STDLIB_H
-#define BOOTDECK_STDLIB_H
+#ifndef BOOT_ANYTHING_STDLIB_H
+#define BOOT_ANYTHING_STDLIB_H
 
 #include <stddef.h>
 

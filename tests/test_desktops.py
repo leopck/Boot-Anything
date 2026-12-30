@@ -14,10 +14,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from bootdeck import fileshare, images, iscsi, menu, network, prepare, settings
-from bootdeck.computers import Computers
-from bootdeck.images import ImageError, Images, Task
-from bootdeck.layers import BLOCK_BYTES, Layer, LayeredDisk
+from bootanything import fileshare, images, iscsi, menu, network, prepare, settings
+from bootanything.computers import Computers
+from bootanything.images import ImageError, Images, Task
+from bootanything.layers import BLOCK_BYTES, Layer, LayeredDisk
 
 MAC, OTHER_MAC = "52:54:00:12:34:56", "52:54:00:12:34:57"
 SECTOR = 512
@@ -375,7 +375,7 @@ class PreparationTest(Folder):
     def render(self, *tasks):
         share = fileshare.FileShare(*(self.folder / name for name in ("samba", "windows", "drivers", "reports")), None)
         share._address = "192.168.1.20"
-        return share.render("bootdeck.cmd", prepare.SCRIPT, **prepare.render_values(tasks, "ab12", 6, "install.wim"))
+        return share.render("boot-anything.cmd", prepare.SCRIPT, **prepare.render_values(tasks, "ab12", 6, "install.wim"))
 
     def test_script_calls_only_what_it_contains(self):
         for tasks in ((Task.INSTALL, Task.FORMAT), (Task.ADAPT,), (Task.FORMAT,)):
@@ -387,7 +387,7 @@ class PreparationTest(Folder):
             self.assertEqual("call :install_windows\r\n" in script, Task.INSTALL in tasks)
 
     def test_script_erases_only_disks_that_it_recognised(self):
-        """Every `clean` follows the selection of a disk that :look found by BootDeck's name."""
+        """Every `clean` follows the selection of a disk that :look found by Boot-Anything's name."""
         script = self.render(Task.INSTALL, Task.FORMAT).replace("\r", "")
         parts = re.findall(r"\n\(\n(.*?)\n\) >X:\\diskpart\.txt", script, re.S)
         cleaning = [part for part in parts if "echo clean" in part]
@@ -396,7 +396,7 @@ class PreparationTest(Folder):
             self.assertTrue(part.lstrip().startswith(f"echo select disk %{name}%"))
             block = script[:script.index(part)].rsplit("\n:", 1)[1]
             self.assertIn(f"if not defined {name} call :stop", block)
-        self.assertIn('find "BootDeck Windows"', script)
+        self.assertIn('find "Boot-Any Windows"', script)
 
     def test_script_copies_only_files_that_the_menu_hands_over(self):
         copied = set(re.findall(r"System32\\([\w-]+\.xml)", self.render(Task.INSTALL)))
