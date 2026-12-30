@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck start.sh ipxe/build.sh apps/build.sh tests/boot.sh linux/rootfs/bin/boot-anything-wifi linux/rootfs/bin/boot-anything-test-ap
+      - run: shellcheck start.sh ipxe/build.sh apps/build.sh tests/boot.sh linux/rootfs/init linux/rootfs/bin/*
       - run: for file in bootanything/web/*.js; do cp "$file" "$RUNNER_TEMP/check.mjs"; node --check "$RUNNER_TEMP/check.mjs"; done
 
   boot:

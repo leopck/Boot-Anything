@@ -12,6 +12,9 @@ busybox-static
 wpa_supplicant
 kexec-tools
 jq
+curl
+ca-certificates-bundle
+device-mapper
 
 # Their libraries
 musl
@@ -24,6 +27,14 @@ xz-libs
 zlib
 zstd-libs
 oniguruma
+libcurl
+c-ares
+nghttp2-libs
+libpsl
+libidn2
+libunistring
+brotli-libs
+device-mapper-libs
 
 # Firmware of Wi-Fi cards, by maker, and of Realtek network adapters
 linux-firmware-intel
@@ -41,6 +52,7 @@ linux-firmware-rtl_nic
 # Only for building bdmenu
 musl-dev
 linux-headers
+qrcodegen-dev
 
 # Only for the test build with a simulated access point
 hostapd

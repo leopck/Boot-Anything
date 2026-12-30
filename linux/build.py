@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Build Boot-Anything's one-file Linux: kernel, initramfs and command line in one .efi file.
+"""Build Boot-Anything Linux: a small .efi file and the Wi-Fi firmware it reads on demand.
 
 It starts from a USB stick, from the computer's own EFI partition, or from iPXE, joins the network
 by cable or Wi-Fi, and starts the systems of a Boot-Anything server with kexec. Everything in it comes
 from Alpine Linux packages, apart from the scripts in rootfs/ and the menu in bdmenu/.
 
-    linux/build.py                       build out/boot-anything-wifi.efi
+    linux/build.py                       build out/boot-anything-linux.efi and out/wifi.img
+    linux/build.py --one-file            put Wi-Fi firmware in the .efi file instead
+    linux/build.py --images out/browser.img
+                                         include the browser's verification key
     linux/build.py --key data/secureboot/key
                                          also sign it with that key, for Secure Boot
     linux/build.py --test-access-point   add a simulated Wi-Fi access point, for testing in QEMU
     linux/build.py --update              take the current Alpine packages into packages.lock
 
 The same lock gives the same file: archive entries are sorted and dated SOURCE_DATE_EPOCH.
-Needs python3 3.9 or newer, rsvg-convert and Pillow (as for ipxe/build.sh), and a compiler for
+Needs python3 3.14 or newer, rsvg-convert and Pillow (as for ipxe/build.sh), and a compiler for
 x86-64: x86_64-linux-gnu-gcc or x86_64-elf-gcc.
 """
 
@@ -25,7 +28,6 @@ import fnmatch
 import gzip
 import hashlib
 import io
-import lzma
 import os
 import re
 import shutil
@@ -37,7 +39,7 @@ import tarfile
 import tempfile
 import urllib.request
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -53,14 +55,16 @@ PACKAGE_LIST = HERE / "packages.txt"
 LOCK = HERE / "packages.lock"
 CACHE = Path(os.environ.get("BOOT_ANYTHING_LINUX_CACHE", HERE / "cache"))
 """Downloaded packages; about 450 MB."""
-OUTPUT = HERE / "out" / "boot-anything-wifi.efi"
+OUTPUT = HERE / "out" / "boot-anything-linux.efi"
+WIFI_IMAGE = "wifi.img"
+ZSTD_LEVEL = 15
 SOURCE_DATE_EPOCH = int(os.environ.get("SOURCE_DATE_EPOCH", "1767225600"))  # 2026-01-01
 KERNEL_PACKAGE = "linux-lts"
 STUB = "usr/lib/systemd/boot/efi/linuxx64.efi.stub"
 # Alpine's kernel turns kexec off unless told otherwise, and starting the next system is what this
 # Linux is for. It also leaves the firmware's logo on the screen until something prints text, which
 # hides everything that bdmenu draws; nodefer makes it take the screen over at once.
-COMMON_OPTIONS = "fbcon=nodefer rdinit=/init kexec_load_disabled=0"
+COMMON_OPTIONS = "fbcon=nodefer rdinit=/init kexec_load_disabled=0 usb-storage.delay_use=0"
 COMMAND_LINE = f"console=tty0 quiet loglevel=3 {COMMON_OPTIONS}"
 TEST_COMMAND_LINE = f"console=ttyS0 console=tty0 loglevel=6 {COMMON_OPTIONS}"
 USER_AGENT = "Boot-Anything (+https://github.com/leopck/Boot-Anything)"
@@ -68,8 +72,9 @@ TIMEOUT_S = 60
 
 # Kernel modules: everything under these paths, and what they depend on. Wi-Fi and wired network
 # adapters of PCs, keyboards, and the disks that a settings file can be on.
+RADIO_PATHS = ("drivers/net/wireless/", "net/wireless/", "net/mac80211/", "net/rfkill/")
 MODULE_PATHS = (
-    "drivers/net/wireless/", "net/wireless/", "net/mac80211/", "net/rfkill/",
+    *RADIO_PATHS,
     "drivers/net/ethernet/intel/e1000", "drivers/net/ethernet/intel/igb/", "drivers/net/ethernet/intel/igc/",
     "drivers/net/ethernet/realtek/", "drivers/net/ethernet/broadcom/tg3", "drivers/net/ethernet/broadcom/bnx2.",
     "drivers/net/ethernet/marvell/sky2", "drivers/net/ethernet/atheros/", "drivers/net/ethernet/aquantia/",
@@ -79,7 +84,8 @@ MODULE_PATHS = (
     "drivers/input/serio/", "drivers/nvme/host/nvme", "drivers/ata/ahci", "drivers/ata/libahci",
     "drivers/scsi/sd_mod", "drivers/mmc/host/sdhci", "drivers/mmc/core/", "drivers/virtio/",
     "drivers/block/virtio_blk", "drivers/scsi/virtio_scsi", "fs/fat/", "fs/nls/nls_cp437", "fs/nls/nls_iso8859-1",
-    "fs/efivarfs/", "net/bridge/", "net/packet/", "crypto/", "lib/crypto/", "arch/x86/crypto/",
+    "fs/efivarfs/", "fs/squashfs/", "fs/overlayfs/", "drivers/block/loop", "drivers/md/dm-verity.",
+    "net/bridge/", "net/packet/", "crypto/", "lib/crypto/", "arch/x86/crypto/",
 )
 # Wi-Fi chips of access points and routers, not of PCs.
 MODULE_EXCLUDES = (
@@ -99,8 +105,8 @@ class Vendor:
 
 VENDORS = (
     Vendor("Intel", ("linux-firmware-intel",), ("intel/iwlwifi/iwlwifi-*", "iwlwifi-*")),
-    Vendor("Realtek", ("linux-firmware-rtlwifi", "linux-firmware-rtw88", "linux-firmware-rtw89",
-                       "linux-firmware-rtl_nic"), ("rtlwifi/*", "rtw88/*", "rtw89/*", "rtl_nic/*")),
+    Vendor("Realtek", ("linux-firmware-rtlwifi", "linux-firmware-rtw88", "linux-firmware-rtw89"),
+           ("rtlwifi/*", "rtw88/*", "rtw89/*")),
     Vendor("MediaTek", ("linux-firmware-mediatek",), ("mediatek/*", "mt7*"),
            ("mediatek/BT_*", "*mt7915*", "*mt7916*", "*mt7981*", "*mt7986*", "*mt7988*", "*mt7990*", "*mt7992*",
             "*mt7996*", "mediatek/mt8*", "mediatek/sof*", "mediatek/*vpu*", "mediatek/*scp*")),
@@ -112,6 +118,7 @@ VENDORS = (
     # PCIe and USB cards; SDIO ones sit on small Arm boards.
     Vendor("Broadcom", ("linux-firmware-brcm",), ("brcm/brcmfmac*-pcie*", "brcm/brcmfmac*-usb*")),
 )
+WIRED = Vendor("Realtek Ethernet", ("linux-firmware-rtl_nic",), ("rtl_nic/*",))
 VENDOR_NAMES = tuple(vendor.name.lower() for vendor in VENDORS)
 IWLWIFI_NAME = re.compile(r"iwlwifi-(.+)-(c?)(\d+)\.ucode")
 # Programs, by package: paths in the package.
@@ -119,10 +126,14 @@ PROGRAMS = {
     "wpa_supplicant": ("sbin/wpa_supplicant", "sbin/wpa_cli"),
     "kexec-tools": ("usr/sbin/kexec",),
     "jq": ("usr/bin/jq",),
+    "curl": ("usr/bin/curl",),
+    "ca-certificates-bundle": ("etc/ssl/certs/ca-certificates.crt",),
+    "device-mapper": ("sbin/dmsetup",),
 }
 TEST_PROGRAMS = {"hostapd": ("usr/sbin/hostapd",)}
 LIBRARIES = ("musl", "libnl3", "libssl3", "libcrypto3", "dbus-libs", "pcsc-lite-libs", "xz-libs", "zlib",
-             "zstd-libs", "oniguruma")
+             "zstd-libs", "oniguruma", "libcurl", "c-ares", "nghttp2-libs", "libpsl", "libidn2",
+             "libunistring", "brotli-libs", "device-mapper-libs")
 BUILD_ONLY = ("musl-dev", "linux-headers", "systemd-efistub")
 TEST_ONLY = ("hostapd",)
 
@@ -156,16 +167,16 @@ def _download(url: str) -> bytes:
         return response.read()
 
 
-def read_names() -> list[str]:
-    lines = (line.split("#", 1)[0].strip() for line in PACKAGE_LIST.read_text().splitlines())
+def read_names(path: Path = PACKAGE_LIST) -> list[str]:
+    lines = (line.split("#", 1)[0].strip() for line in path.read_text().splitlines())
     return [line for line in lines if line]
 
 
-def read_lock() -> dict[str, Package]:
-    if not LOCK.exists():
-        raise BuildError("packages.lock is missing. Run linux/build.py --update first.")
+def read_lock(path: Path = LOCK) -> dict[str, Package]:
+    if not path.exists():
+        raise BuildError(f"{path} is missing. Run the builder with --update first.")
     packages = {}
-    for line in LOCK.read_text().splitlines():
+    for line in path.read_text().splitlines():
         if line and not line.startswith("#"):
             repository, name, version, sha256 = line.split()
             packages[name] = Package(repository, name, version, sha256)
@@ -199,12 +210,12 @@ def read_index(repository: str) -> dict[str, dict[str, str]]:
     return entries
 
 
-def update_lock() -> None:
+def lock_packages(names: Sequence[str], path: Path, title: str) -> None:
     """Record the current version of each package. The index comes over HTTPS from Alpine's mirror,
     and each package must match the checksum of its control part that the index lists."""
     indexes = {repository: read_index(repository) for repository in REPOSITORIES}
-    lines = [f"# Alpine Linux {ALPINE}, x86_64. Written by linux/build.py --update.", "# repository name version sha256"]
-    for name in read_names():
+    lines = [title, "# repository name version sha256"]
+    for name in names:
         repository = next((r for r in REPOSITORIES if name in indexes[r]), None)
         if repository is None:
             raise BuildError(f"Alpine {ALPINE} has no package called {name}.")
@@ -219,7 +230,11 @@ def update_lock() -> None:
         cached.write_bytes(data)
         lines.append(f"{repository} {name} {entry['V']} {hashlib.sha256(data).hexdigest()}")
         print(f"  {name} {entry['V']}")
-    LOCK.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def update_lock() -> None:
+    lock_packages(read_names(), LOCK, f"# Alpine Linux {ALPINE}, x86_64. Written by linux/build.py --update.")
 
 
 def fetch(package: Package) -> Path:
@@ -324,8 +339,9 @@ def cpio(tree: Tree) -> bytes:
 
 
 def compress(archive: bytes) -> bytes:
-    # The kernel's XZ decoder checks CRC32 only.
-    return lzma.compress(archive, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32, preset=6)
+    from compression import zstd
+
+    return zstd.compress(archive, level=ZSTD_LEVEL)
 
 
 # What goes into it
@@ -352,12 +368,13 @@ def is_chosen_module(path: str) -> bool:
     return relative.startswith(MODULE_PATHS) and not relative.startswith(MODULE_EXCLUDES)
 
 
-def add_kernel(tree: Tree, members: dict[str, Member]) -> tuple[bytes, str]:
-    """Add the chosen modules, unpacked; return the kernel and its version."""
+def add_modules(tree: Tree, members: dict[str, Member], is_chosen: Callable[[str], bool]) -> tuple[str, set[str]]:
+    """Add unpacked drivers and their lookup tables. Return the kernel version and Alpine module paths."""
     folder = next(path for path in members if path.endswith("/modules.dep")).rsplit("/", 1)[0]
     version = folder.rsplit("/", 1)[1]
     modules_dep = members[f"{folder}/modules.dep"].data.decode()
-    chosen = {line.partition(":")[0] for line in modules_dep.splitlines() if is_chosen_module(line.partition(":")[0])}
+    paths = (line.partition(":")[0] for line in modules_dep.splitlines())
+    chosen = {path for path in paths if is_chosen(path)}
     modules = module_closure(modules_dep, chosen)
     unpacked = {module: module.removesuffix(".gz") for module in modules}
     for module, name in unpacked.items():
@@ -375,6 +392,36 @@ def add_kernel(tree: Tree, members: dict[str, Member]) -> tuple[bytes, str]:
     for name in ("modules.builtin", "modules.builtin.modinfo", "modules.softdep", "modules.order"):
         if f"{folder}/{name}" in members:
             tree.add(f"lib/modules/{version}/{name}", members[f"{folder}/{name}"].data)
+    return version, modules
+
+
+def defer_radios(tree: Tree, folder: str, modules: set[str], target: Tree | None) -> None:
+    """Move only modules not needed by a cable, keyboard, disk or the test access point."""
+    dep = tree.entries[f"{folder}/modules.dep"][2].decode()
+    names = {m.removesuffix(".gz") for m in modules}
+    early = {m for m in names if is_chosen_module(m) and not m.removeprefix("kernel/").startswith(RADIO_PATHS)}
+    if "bin/boot-anything-test-ap" in tree.entries:
+        early.update(m for m in names if m.endswith("/mac80211_hwsim.ko"))
+    for module in names - module_closure(dep, early):
+        path = f"{folder}/{module}"
+        if target is not None:
+            _, mode, data = tree.entries[path]
+            target.add(path, data, mode)
+        tree.add_link(path, f"/run/wifi/{path}")
+
+
+def add_kernel(tree: Tree, members: dict[str, Member], radio_files: Tree | None) -> tuple[bytes, str]:
+    """Leave links into wifi.img for radio modules, unless everything goes in one file."""
+    version, modules = add_modules(tree, members, is_chosen_module)
+    folder = f"lib/modules/{version}"
+    if radio_files is not tree:
+        defer_radios(tree, folder, modules, radio_files)
+    # PCI and USB aliases begin with the vendor and product IDs. modprobe still checks
+    # the complete alias after the radio drivers become available.
+    wireless = {Path(m).name.split(".")[0].replace("-", "_") for m in modules if "/drivers/net/wireless/" in m}
+    aliases = tree.entries[f"{folder}/modules.alias"][2].decode().splitlines()
+    radios = {alias.partition("*")[0] for _, alias, name in map(str.split, aliases) if name.replace("-", "_") in wireless}
+    tree.add("etc/boot-anything/radios", ("\n".join(sorted(radios)) + "\n").encode())
     return members["boot/vmlinuz-lts"].data, version
 
 
@@ -438,6 +485,8 @@ def add_firmware(tree: Tree, vendor: Vendor, packages: dict[str, dict[str, Membe
 def add_libraries(tree: Tree, packages: dict[str, dict[str, Member]], names: tuple[str, ...]) -> None:
     for name in names:
         for path, member in packages[name].items():
+            if path.startswith("usr/lib/libbrotlienc.so"):
+                continue
             if path.startswith(("lib/", "usr/lib/")) and ".so" in path.rsplit("/", 1)[1]:
                 tree.add_member(member)
 
@@ -503,7 +552,7 @@ def find_compiler() -> str:
 def build_bdmenu(packages: dict[str, dict[str, Member]], work: Path) -> bytes:
     """Compile the menu against Alpine's own C library, as one static program."""
     sysroot = work / "sysroot"
-    for name in ("musl-dev", "linux-headers", "musl"):
+    for name in ("musl-dev", "linux-headers", "musl", "qrcodegen-dev"):
         for path, member in packages[name].items():
             target = sysroot / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -520,7 +569,7 @@ def build_bdmenu(packages: dict[str, dict[str, Member]], work: Path) -> bytes:
         "-fno-pie", "-no-pie", "-isystem", str(sysroot / "usr" / "include"), "-isystem", builtin.stdout.strip(),
         "-I", str(work), "-Wl,-z,noexecstack", "-Wl,--build-id=none", "-s", "-o", str(program),
         str(library / "crt1.o"), str(library / "crti.o"), str(HERE / "bdmenu" / "bdmenu.c"),
-        str(library / "libc.a"), libgcc.stdout.strip(), str(library / "crtn.o"),
+        str(library / "libqrcodegen.a"), str(library / "libc.a"), libgcc.stdout.strip(), str(library / "crtn.o"),
     ], check=True)
     return program.read_bytes()
 
@@ -567,7 +616,7 @@ def add_sections(stub: bytes, sections: list[tuple[str, bytes]]) -> bytes:
 
 
 def os_release(kernel_version: str) -> bytes:
-    return (f'NAME="Boot-Anything Wi-Fi"\nID=boot-anything-wifi\nPRETTY_NAME="Boot-Anything Wi-Fi (Alpine Linux {ALPINE}, '
+    return (f'NAME="Boot-Anything Linux"\nID=boot-anything-linux\nPRETTY_NAME="Boot-Anything Linux (Alpine Linux {ALPINE}, '
             f'kernel {kernel_version})"\n').encode()
 
 
@@ -578,14 +627,37 @@ def licences(infos: dict[str, dict[str, str]], used: list[str]) -> bytes:
     lines = ["Files in this initramfs come from these Alpine Linux packages, under these licences.",
              "Their sources are at https://gitlab.alpinelinux.org/alpine/aports and the projects' own sites.", ""]
     lines += [f"{name} {infos[name]['pkgver']}: {infos[name]['license']}" for name in used]
-    lines += ["", "bdmenu, the scripts in /init and /bin/boot-anything-wifi: Boot-Anything, GPL-2.0-or-later.",
+    lines += ["", "bdmenu, /init and /bin/boot-anything-*: Boot-Anything, GPL-2.0-or-later.",
               "The menu's fonts: Figtree and JetBrains Mono, SIL Open Font License 1.1."]
     return ("\n".join(lines) + "\n").encode()
 
 
-def build(output: Path, key_folder: Path | None, test_access_point: bool, makers: tuple[str, ...]) -> None:
+def add_images(tree: Tree, images: list[Path], firmware: Tree, output: Path) -> None:
+    from squashfs import write_squashfs
+    from verity import VerityError, append_hash_tree, describe
+
+    try:
+        roots = {path.name: describe(path) for path in images}
+        if firmware.entries:
+            entries = {path: (kind.value | mode, data) for path, (kind, mode, data) in firmware.entries.items()}
+            write_squashfs(entries, output, SOURCE_DATE_EPOCH)
+            roots[WIFI_IMAGE] = append_hash_tree(output)
+            print(f"{output}: {output.stat().st_size / 1e6:.1f} MB of Wi-Fi drivers and firmware")
+    except VerityError as error:
+        raise BuildError(str(error)) from error
+    records = []
+    for name, root in sorted(roots.items()):
+        print(f"{name}: {root.data_blocks} blocks, root sha256 {root.root_hash}")
+        records.append(f"{name} {root.root_hash} {root.data_blocks}\n")
+    tree.add("etc/images", "".join(records).encode())
+
+
+def build(*, output: Path, key_folder: Path | None, test_access_point: bool, makers: tuple[str, ...],
+          one_file: bool, images: list[Path]) -> None:
     lock = read_lock()
-    vendors = [vendor for vendor in VENDORS if vendor.name.lower() in makers]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    external_wifi = any(path.name == WIFI_IMAGE for path in images)
+    vendors = [vendor for vendor in VENDORS if not external_wifi and vendor.name.lower() in makers]
     firmware = {name for vendor in VENDORS for name in vendor.packages}
     chosen_firmware = {name for vendor in vendors for name in vendor.packages}
     wanted = [name for name in lock if (test_access_point or name not in TEST_ONLY)
@@ -595,22 +667,29 @@ def build(output: Path, key_folder: Path | None, test_access_point: bool, makers
     for name in wanted:
         contents[name], infos[name] = read_apk(fetch(lock[name]))
     tree = Tree()
-    kernel, kernel_version = add_kernel(tree, contents[KERNEL_PACKAGE])
-    declared = declared_firmware(tree)
+    add_own_files(tree, test_access_point)
+    separate = Tree()
+    radio_files = tree if one_file or not vendors else separate
+    kernel, kernel_version = add_kernel(tree, contents[KERNEL_PACKAGE], None if external_wifi else radio_files)
+    declared = declared_firmware(radio_files) if vendors else set()
+    add_firmware(tree, WIRED, contents, declared)
     sizes = {}
     for vendor in vendors:
-        before = tree.size("lib/firmware/")
-        add_firmware(tree, vendor, contents, declared)
-        sizes[vendor.name] = tree.size("lib/firmware/") - before
+        before = radio_files.size("lib/firmware/")
+        add_firmware(radio_files, vendor, contents, declared)
+        sizes[vendor.name] = radio_files.size("lib/firmware/") - before
     programs = {**PROGRAMS, **(TEST_PROGRAMS if test_access_point else {})}
     add_libraries(tree, contents, (*LIBRARIES, *programs))
     add_programs(tree, contents, programs)
     tree.add("bin/busybox", contents["busybox-static"]["bin/busybox.static"].data, 0o755)
-    add_own_files(tree, test_access_point)
+    add_images(tree, images, separate, output.with_name(WIFI_IMAGE))
     with tempfile.TemporaryDirectory() as temporary:
         tree.add("bin/bdmenu", build_bdmenu(contents, Path(temporary)), 0o755)
     used = [name for name in wanted if name not in BUILD_ONLY]
-    tree.add("usr/share/licences.txt", licences(infos, used))
+    notice = contents["qrcodegen-dev"]["usr/include/qrcodegen/qrcodegen.h"].data.split(b"*/", 1)[0] + b"*/\n"
+    tree.add("usr/share/licences.txt", licences(infos, used) + notice)
+    tree.add("etc/boot-anything/built", f"{SOURCE_DATE_EPOCH}\n".encode())
+    tree.add("etc/boot-anything/cloud_apps.json", (HERE.parent / "bootanything/cloud_apps.json").read_bytes())
     for path in ("proc", "sys", "dev", "run", "tmp", "etc/resolv.conf"):
         if path.startswith("etc/"):
             tree.add(path, b"")
@@ -632,15 +711,17 @@ def build(output: Path, key_folder: Path | None, test_access_point: bool, makers
         if key is None:
             raise BuildError(f"There is no signing key in {key_folder}.")
         image = sign_image(image, key)
-    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(image)
     print(f"{output}: {len(image) / 1e6:.1f} MB, kernel {kernel_version}, initramfs {len(initramfs) / 1e6:.1f} MB "
           f"compressed, sha256 {hashlib.sha256(image).hexdigest()}")
-    print("Firmware, unpacked: " + ", ".join(f"{name} {size / 1e6:.1f} MB" for name, size in sizes.items()))
+    if sizes:
+        print("Firmware, unpacked: " + ", ".join(f"{name} {size / 1e6:.1f} MB" for name, size in sizes.items()))
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build Boot-Anything's one-file Linux for starting over Wi-Fi.")
+    parser = argparse.ArgumentParser(description="Build Boot-Anything Linux.")
+    parser.add_argument("--one-file", action="store_true", help="include Wi-Fi firmware in the .efi instead of wifi.img")
+    parser.add_argument("--images", type=Path, nargs="+", default=[], help="pin an existing browser.img or wifi.img")
     parser.add_argument("--output", type=Path, default=OUTPUT, help="the .efi file to write (default: %(default)s)")
     parser.add_argument("--key", type=Path, help="sign with the key in this folder, made by Boot-Anything")
     parser.add_argument("--test-access-point", action="store_true",
@@ -649,6 +730,11 @@ def main() -> int:
                         help="makers of Wi-Fi cards to include, separated by commas (default: %(default)s)")
     parser.add_argument("--update", action="store_true", help="record the current Alpine packages in packages.lock")
     arguments = parser.parse_args()
+    names = [path.name for path in arguments.images]
+    if len(set(names)) != len(names) or set(names) - {WIFI_IMAGE, "browser.img"}:
+        parser.error("--images accepts only browser.img and wifi.img, once each")
+    if arguments.one_file and WIFI_IMAGE in names:
+        parser.error("--one-file puts the Wi-Fi firmware in the .efi; omit wifi.img from --images")
     makers = tuple(maker.strip().lower() for maker in arguments.wifi.split(",") if maker.strip())
     unknown = set(makers) - set(VENDOR_NAMES)
     if unknown:
@@ -657,7 +743,8 @@ def main() -> int:
         if arguments.update:
             update_lock()
         else:
-            build(arguments.output, arguments.key, arguments.test_access_point, makers)
+            build(output=arguments.output, key_folder=arguments.key, test_access_point=arguments.test_access_point,
+                  makers=makers, one_file=arguments.one_file, images=arguments.images)
     except (BuildError, SecureBootError, subprocess.CalledProcessError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

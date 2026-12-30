@@ -1,0 +1,5 @@
+# Boot-Anything: load drivers with busybox's modprobe, which reads the text lists in
+# /lib/modules that linux/browser.py writes. udev's own loader needs kmod's binary lists.
+ACTION!="add", GOTO="drivers_end"
+ENV{MODALIAS}=="?*", RUN+="/bin/busybox modprobe -q $env{MODALIAS}"
+LABEL="drivers_end"

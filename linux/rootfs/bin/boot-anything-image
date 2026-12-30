@@ -1,0 +1,76 @@
+#!/bin/sh
+# shellcheck shell=dash
+# Open only images pinned by the running EFI file. The kernel verifies blocks as it reads them.
+# shellcheck source=/dev/null
+. /bin/boot-anything-network
+
+fail() {
+	echo "$NAME: $1" >&2
+	# The Wi-Fi probe runs in the background. Its caller offers the recovery page if needed.
+	if [ "$NAME" = browser.img ]; then
+		page
+		add message alert "Cannot open the browser" "$1"
+		show >/dev/null
+	else
+		printf '%s\n' "$1" > /run/wifi-error
+	fi
+	exit 1
+}
+
+locate() {
+	local folder url count size
+	if [ -s /run/boot-folder ]; then
+		read -r folder < /run/boot-folder
+		FILE=$folder/$NAME
+		[ ! -f "$FILE" ] || return 0
+	fi
+	[ "$NAME" = browser.img ] && [ -n "$BOOT_ANYTHING_SERVER" ] || fail "Put $NAME beside the .efi file on the stick."
+	network_join || exit 1
+	say download "Loading the browser" "Downloading browser.img from your Boot-Anything server."
+	url="http://$BOOT_ANYTHING_SERVER/boot/from/$(mac_of "$INTERFACE")/systems/browser/browser.img"
+	# Bound the download by the signed data block count plus its tree of 32-byte hashes.
+	count=$BLOCKS
+	size=$count
+	while [ "$count" -gt 1 ]; do
+		count=$(((count + 127) / 128))
+		size=$((size + count))
+	done
+	FILE=/run/browser.img
+	curl -fsS --max-filesize "$((size * 4096))" --connect-timeout 10 --speed-limit 1 --speed-time 30 \
+		-o "$FILE" "$url" || { rm -f "$FILE"; fail "Could not download browser.img. Check the server and the network."; }
+}
+
+open_image() {
+	local table
+	modprobe -a loop dm-verity squashfs || fail "Could not load the Linux disk drivers."
+	losetup -r "$LOOP" "$FILE" || fail "Could not read $NAME."
+	table="0 $((BLOCKS * 8)) verity 1 $LOOP $LOOP 4096 4096 $BLOCKS $BLOCKS sha256 $ROOT -"
+	if dmsetup create "$MAPPING" --readonly --table "$table"; then
+		# Creating the mapping does not read any data. Check the superblock before returning.
+		if dd if="$DEVICE" of=/dev/null bs=4096 count=1 2>/dev/null; then return 0; fi
+		dmsetup remove "$MAPPING"
+	fi
+	losetup -d "$LOOP"
+	fail "$LABEL does not belong to this version. Write the stick again."
+}
+
+NAME=$2
+# These are the only loop devices the small Linux uses. The browser can open while
+# the background network probe is opening wifi.img, so never race on losetup -f.
+case "$1:$NAME" in
+open:browser.img) LABEL="The browser"; LOOP=/dev/loop1 ;;
+open:wifi.img) LABEL="The Wi-Fi firmware (wifi.img)"; LOOP=/dev/loop0 ;;
+*) echo "usage: boot-anything-image open browser.img|wifi.img" >&2; exit 2 ;;
+esac
+MAPPING=ba-${NAME%.img}
+DEVICE=/dev/mapper/$MAPPING
+while read -r image ROOT BLOCKS; do
+	[ "$image" = "$NAME" ] || continue
+	if [ ! -b "$DEVICE" ]; then
+		locate
+		open_image
+	fi
+	printf '%s\n' "$DEVICE"
+	exit 0
+done < /etc/images
+fail "$LABEL is not part of this build. Write a stick that includes $NAME."

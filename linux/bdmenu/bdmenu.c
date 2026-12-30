@@ -1,5 +1,5 @@
 /*
- * bdmenu: draws one page of Boot-Anything's Wi-Fi menu on the Linux frame buffer, with the look of
+ * bdmenu: draws one page of Boot-Anything's menu on the Linux frame buffer, with the look of
  * ipxe/menu_gui.c, and prints what the person chose.
  *
  *   bdmenu PAGE_FILE     draw the page, wait for the answer, print it on standard output
@@ -14,6 +14,8 @@
  *   item     SECTION ID ICON LABEL DESCRIPTION [FACT VALUE]...
  *   row      NAME VALUE                           a line of information under the items
  *   message  ICON HEADING TEXT                    a page that explains something
+ *   qr       TEXT                                 show a sign-in link beside the message
+ *   watch    PATH [PATH]...                       ask for a refresh when one of these files appears
  *   progress DONE TOTAL                           a bar on a message page
  *   input    secret|plain PROMPT [INITIAL]        a text field on a message page
  *   status   FIELD [FIELD]...                     the line at the bottom left
@@ -26,11 +28,13 @@
  */
 
 #define _GNU_SOURCE
+#include <cpuid.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/kd.h>
 #include <poll.h>
+#include <qrcodegen/qrcodegen.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +42,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 struct gui_glyph {
@@ -86,7 +91,7 @@ struct pack {
 #define TAB_PADDING 20
 #define LIST_X 64
 #define LIST_TOP 148
-#define LIST_WIDTH 420
+#define LIST_WIDTH 436
 #define ROW_HEIGHT 54
 #define ROW_PADDING 16
 #define ROW_RADIUS 12
@@ -111,6 +116,11 @@ struct pack {
 #define MAX_FIELDS 24
 #define MAX_INPUT 128
 #define ROWS_PER_PAGE 9
+#define QR_VERSION 10
+#define QR_MARGIN 4
+#define QR_WIDTH 286
+#define QR_X 658
+#define WATCH_POLL_MS 100
 
 enum key { KEY_NONE, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_ENTER, KEY_ESC, KEY_BACKSPACE, KEY_CHAR };
 
@@ -130,6 +140,8 @@ struct page {
 	struct record *rows[MAX_RECORDS];
 	int row_count;
 	struct record *message;
+	const char *qr;
+	struct record *watch;
 	struct record *progress;
 	struct record *input;
 	struct record *status;
@@ -212,6 +224,10 @@ static int read_page ( const char *path, struct page *page ) {
 			page->rows[page->row_count++] = record;
 		} else if ( strcmp ( kind, "message" ) == 0 ) {
 			page->message = record;
+		} else if ( strcmp ( kind, "qr" ) == 0 ) {
+			page->qr = field ( record, 1 );
+		} else if ( strcmp ( kind, "watch" ) == 0 ) {
+			page->watch = record;
 		} else if ( strcmp ( kind, "progress" ) == 0 ) {
 			page->progress = record;
 		} else if ( strcmp ( kind, "input" ) == 0 ) {
@@ -320,7 +336,8 @@ static int open_screen ( void ) {
 		     ( ( PAGE_HEIGHT * packs[i].scale / 4 ) <= screen.height ) )
 			break;
 	}
-	if ( ( PAGE_WIDTH * screen.pack->scale / 4 ) > screen.width )
+	if ( ( PAGE_WIDTH * screen.pack->scale / 4 ) > screen.width ||
+	     ( PAGE_HEIGHT * screen.pack->scale / 4 ) > screen.height )
 		return -1;
 	screen.canvas_width = ( PAGE_WIDTH * screen.pack->scale / 4 );
 	screen.canvas_height = ( PAGE_HEIGHT * screen.pack->scale / 4 );
@@ -555,14 +572,16 @@ static void draw_row ( const struct record *item, int y, int number, int selecte
 static void draw_panel ( const struct record *item ) {
 	int x = ( PANEL_X + PANEL_PADDING );
 	int facts = ( ( item->count - 6 ) / 2 );
+	int baseline;
 	int y = ( LIST_TOP + PANEL_HEIGHT - PANEL_PADDING - ( facts * FACT_HEIGHT ) );
 	int i;
 
 	draw_box ( px ( PANEL_X ), px ( LIST_TOP ), px ( PANEL_WIDTH ), px ( PANEL_HEIGHT ), px ( PANEL_RADIUS ),
 		   COLOUR_PANEL );
 	draw_icon ( field ( item, 3 ), 1, x, LIST_TOP + PANEL_PADDING, COLOUR_ACCENT );
-	draw_string ( FONT_HEADING, x, LIST_TOP + 136, COLOUR_TEXT, field ( item, 4 ) );
-	draw_paragraph ( FONT_BODY, x, LIST_TOP + 174, PANEL_WIDTH - ( 2 * PANEL_PADDING ), COLOUR_MUTED,
+	baseline = draw_paragraph ( FONT_HEADING, x, LIST_TOP + 136, PANEL_WIDTH - ( 2 * PANEL_PADDING ),
+				    COLOUR_TEXT, field ( item, 4 ) );
+	draw_paragraph ( FONT_BODY, x, baseline + 10, PANEL_WIDTH - ( 2 * PANEL_PADDING ), COLOUR_MUTED,
 			 field ( item, 5 ) );
 	if ( facts <= 0 )
 		return;
@@ -631,6 +650,31 @@ static void draw_list ( const struct page *page, const struct state *state ) {
 	draw_hints ( page->section_count ? tabbed : plain );
 }
 
+static void draw_qr ( const char *text ) {
+	uint8_t work[qrcodegen_BUFFER_LEN_FOR_VERSION ( QR_VERSION )];
+	uint8_t code[sizeof ( work )];
+	int cells;
+	int step;
+	int side;
+	int x;
+	int y;
+
+	if ( ! qrcodegen_encodeText ( text, work, code, qrcodegen_Ecc_MEDIUM, 1, QR_VERSION,
+				      qrcodegen_Mask_AUTO, true ) )
+		return;
+	cells = qrcodegen_getSize ( code );
+	step = px ( QR_WIDTH ) / ( cells + 2 * QR_MARGIN );
+	side = step * ( cells + 2 * QR_MARGIN );
+	fill ( px ( QR_X ), px ( MESSAGE_TOP ), side, side, 0xffffff );
+	for ( y = 0 ; y < cells ; y++ ) {
+		for ( x = 0 ; x < cells ; x++ ) {
+			if ( qrcodegen_getModule ( code, x, y ) )
+				fill ( px ( QR_X ) + step * ( x + QR_MARGIN ),
+				       px ( MESSAGE_TOP ) + step * ( y + QR_MARGIN ), step, step, 0 );
+		}
+	}
+}
+
 static void draw_message ( const struct page *page, const struct state *state ) {
 	static const char *const answer[] = { "Enter", "continue", "Esc", "back", NULL };
 	static const char *const none[] = { NULL };
@@ -640,9 +684,16 @@ static void draw_message ( const struct page *page, const struct state *state ) 
 	size_t i;
 
 	if ( message ) {
-		draw_icon ( field ( message, 1 ), 1, MESSAGE_X, y, COLOUR_ACCENT );
-		draw_string ( FONT_TITLE, MESSAGE_X, y + 120, COLOUR_TEXT, field ( message, 2 ) );
-		y = draw_paragraph ( FONT_BODY, MESSAGE_X, y + 164, MESSAGE_WIDTH, COLOUR_MUTED, field ( message, 3 ) );
+		int left = ( page->qr ? TITLE_X : MESSAGE_X );
+		int width = ( page->qr ? QR_X - left - PANEL_PADDING : MESSAGE_WIDTH );
+
+		draw_icon ( field ( message, 1 ), 1, left, y, COLOUR_ACCENT );
+		draw_string ( FONT_TITLE, left, y + 120, COLOUR_TEXT, field ( message, 2 ) );
+		y = draw_paragraph ( FONT_BODY, left, y + 164, width, COLOUR_MUTED, field ( message, 3 ) );
+		if ( page->qr ) {
+			draw_qr ( page->qr );
+			draw_string ( FONT_SMALL, left, MESSAGE_TOP + QR_WIDTH + LINE_HEIGHT, COLOUR_TEXT, page->qr );
+		}
 	}
 	if ( page->progress ) {
 		double done = atof ( field ( page->progress, 1 ) );
@@ -732,6 +783,59 @@ static void choose_default ( const struct page *page, struct state *state ) {
 	}
 }
 
+/* Sample at first draw. An invariant TSC runs at a fixed rate but the firmware may
+ * reset it, so this is only an estimate when the firmware exposes no timestamp. */
+static void record_counter ( void ) {
+	unsigned int a, b, c, d;
+	double mhz = 0;
+	struct timespec now;
+	FILE *file;
+
+	if ( ! __get_cpuid ( 0x80000007, &a, &b, &c, &d ) || ! ( d & ( 1u << 8 ) ) )
+		return;
+	if ( __get_cpuid ( 0x15, &a, &b, &c, &d ) && a && b && c )
+		mhz = ( ( double ) c * b / a / 1e6 );
+	else if ( __get_cpuid ( 0x16, &a, &b, &c, &d ) )
+		mhz = a;
+	file = fopen ( "/run/counter", "w" );
+	if ( ! file )
+		return;
+	if ( clock_gettime ( CLOCK_MONOTONIC, &now ) == 0 )
+		fprintf ( file, "%llu %.6f %.6f\n", __builtin_ia32_rdtsc (), mhz,
+			  now.tv_sec + now.tv_nsec / 1e9 );
+	fclose ( file );
+}
+
+/* Keep the first completed page on the same clock as Linux's /proc/uptime. */
+static void record_menu_time ( void ) {
+	struct timespec now;
+	FILE *file = fopen ( "/run/menu-time", "wx" );
+
+	if ( ! file )
+		return;
+	if ( clock_gettime ( CLOCK_BOOTTIME, &now ) == 0 )
+		fprintf ( file, "%ld.%02ld\n", ( long ) now.tv_sec, now.tv_nsec / 10000000 );
+	fclose ( file );
+	record_counter ();
+}
+
+/* A key cancels automatic start. Preserve the selection if the network comes up later. */
+static int refresh ( const struct record *watch, const char *selection ) {
+	int i;
+
+	if ( ! watch )
+		return 0;
+	do {
+		for ( i = 1 ; i < watch->count ; i++ ) {
+			if ( access ( field ( watch, i ), F_OK ) == 0 ) {
+				printf ( "refresh:%s\n", selection );
+				return 1;
+			}
+		}
+	} while ( ! has_input ( WATCH_POLL_MS ) );
+	return 0;
+}
+
 /* Returns the exit status; prints the answer */
 static int run_graphical ( const struct page *page ) {
 	struct state state = { 0 };
@@ -745,9 +849,13 @@ static int run_graphical ( const struct page *page ) {
 	}
 	choose_default ( page, &state );
 	draw ( page, &state );
+	record_menu_time ();
 	if ( page->nowait && ! page->input && ! page->item_count )
 		return 0;
+	const char *selection = "";
 	while ( 1 ) {
+		if ( refresh ( page->watch, selection ) )
+			return 0;
 		key = read_key ( &character );
 		if ( key == KEY_ESC )
 			return 2;
@@ -786,6 +894,8 @@ static int run_graphical ( const struct page *page ) {
 		} else if ( key == KEY_ENTER ) {
 			return 0;
 		}
+		if ( state.selected >= 0 )
+			selection = field ( page->items[state.selected], 2 );
 		draw ( page, &state );
 	}
 }
@@ -805,6 +915,8 @@ static int run_text ( const struct page *page ) {
 	fprintf ( out, "\n" );
 	if ( page->message )
 		fprintf ( out, "%s\n%s\n", field ( page->message, 2 ), field ( page->message, 3 ) );
+	if ( page->qr )
+		fprintf ( out, "%s\n", page->qr );
 	if ( page->progress )
 		fprintf ( out, "%s of %s bytes\n", field ( page->progress, 1 ), field ( page->progress, 2 ) );
 	if ( page->title )
@@ -825,6 +937,9 @@ static int run_text ( const struct page *page ) {
 		fprintf ( out, ": " );
 	fflush ( out );
 	fclose ( out );
+	record_menu_time ();
+	if ( refresh ( page->watch, "" ) )
+		return 0;
 	if ( ! fgets ( line, sizeof ( line ), stdin ) )
 		return 2;
 	line[strcspn ( line, "\n" )] = '\0';

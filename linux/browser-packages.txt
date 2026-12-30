@@ -1,0 +1,55 @@
+# Alpine Linux packages for browser.img, built by linux/browser.py. `browser.py --update` adds what
+# they depend on and records every package's version and checksum in browser-packages.lock; a
+# build only uses what the lock names. The kernel and its modules come from packages.lock instead,
+# so that they always match boot-anything-linux.efi.
+#
+# Licences are those of the packages; see /usr/share/licences.txt in the image and docs/browser.md.
+
+# The browser, and the compositor that shows it full screen
+firefox
+cage
+seatd
+
+# Devices: udev loads the drivers for graphics, sound and input, and tells libinput what is there
+eudev
+busybox
+
+# Graphics: Mesa for Intel, AMD and NVIDIA (nouveau); without them, drawing in software
+mesa-dri-gallium
+mesa-egl
+mesa-gbm
+
+# Sound, straight to ALSA; UCM sets up the sound of laptops with a DSP
+alsa-lib
+alsa-ucm-conf
+alsa-utils
+
+# Firmware of graphics and sound chips
+linux-firmware-i915
+linux-firmware-xe
+linux-firmware-amdgpu
+linux-firmware-radeon
+linux-firmware-nvidia
+linux-firmware-intel
+linux-firmware-cirrus
+sof-firmware
+
+# Fonts for the main scripts, and emoji
+font-noto
+font-noto-cjk
+font-noto-arabic
+font-noto-hebrew
+font-noto-devanagari
+font-noto-bengali
+font-noto-tamil
+font-noto-thai
+font-noto-armenian
+font-noto-georgian
+font-noto-symbols
+font-noto-emoji
+
+# Keyboard layouts, icons and the pictures in them for the browser's dialogs, and certificates
+xkeyboard-config
+adwaita-icon-theme
+glycin-image-rs
+ca-certificates-bundle

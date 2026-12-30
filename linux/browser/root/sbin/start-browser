@@ -1,0 +1,184 @@
+#!/bin/sh
+# shellcheck shell=dash
+# The first program of browser.img, run as root by /bin/boot-anything-browser after it mounted the
+# image with memory on top. It loads the drivers for graphics, sound and input, and shows Firefox
+# full screen with cage, as the user "browser". It returns when the browser closes.
+#
+# BOOT_ANYTHING_URL       the first page; Firefox's home page without it
+# BOOT_ANYTHING_KEYBOARD  a keyboard layout such as "de"; the firmware's language without it
+# BOOT_ANYTHING_LANGUAGE  the firmware's language, such as "de-DE"
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+USER_ID=1000
+HOME_FOLDER=/home/browser
+PROFILE=$HOME_FOLDER/profile
+RUNTIME=/run/user/$USER_ID
+LOG=/tmp/browser.log
+SETTLE_S=10
+
+log() {
+	local uptime
+	read -r uptime _ < /proc/uptime
+	echo "start-browser: $uptime $*" >&2
+}
+
+# The driver of the graphics card comes first, before cage opens the screen: it replaces the
+# firmware's frame buffer, which cage would otherwise lose.
+load_graphics() {
+	local device class
+	for device in /sys/bus/pci/devices/*; do
+		read -r class < "$device/class"
+		case "$class" in
+		0x03*) modprobe -q "$(cat "$device/modalias")" ;;
+		esac
+	done
+	log "graphics driver loaded"
+}
+
+# Drivers for whatever else the PC has: udev loads them by their hardware IDs, and tells libinput
+# which devices are keyboards, mice and touchpads. cage needs only the screen and input devices
+# known; sound, cameras and the rest come while the browser starts. Network devices keep their names.
+start_udev() {
+	udevd --daemon --resolve-names=never
+	udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm
+	udevadm settle --timeout="$SETTLE_S"
+	log "screen and input ready"
+	{
+		udevadm trigger --action=add --subsystem-nomatch=net --subsystem-nomatch=input --subsystem-nomatch=drm
+		udevadm settle --timeout="$SETTLE_S"
+		alsactl init >/dev/null 2>&1
+		log "all drivers loaded"
+	} &
+}
+
+# The work that apk does when it installs packages, which no build on another system can do:
+# settings schemas, the list of file types, and image loaders for GTK's dialogs and icons.
+# Only the image loaders are needed for the window's first icons. The list of file types (several
+# seconds in a virtual PC) and the settings schemas are needed by downloads and file dialogs,
+# which come later, so the browser does not wait for them.
+prepare_files() {
+	# GLib and D-Bus want an ID for this PC; a new one every time is the private choice.
+	tr -d '-' < /proc/sys/kernel/random/uuid > /etc/machine-id
+	gdk-pixbuf-query-loaders --update-cache
+	log "image loaders listed"
+	{
+		update-mime-database /usr/share/mime
+		glib-compile-schemas /usr/share/glib-2.0/schemas
+		log "file types and settings schemas listed"
+	} &
+}
+
+# A layout for cage from a language such as "de-CH". Layouts without Latin letters come second,
+# so that addresses can be typed; Alt+Shift switches.
+keyboard_of() {
+	case "$1" in
+	en-GB|en-IE) echo gb ;;
+	de-CH|fr-CH|it-CH) echo ch ;;
+	fr-CA) echo ca ;;
+	fr-BE|nl-BE) echo be ;;
+	pt-BR) echo br ;;
+	es-*|ca-*) echo es ;;
+	de-*) echo de ;;
+	fr-*) echo fr ;;
+	it-*) echo it ;;
+	pt-*) echo pt ;;
+	sv-*) echo se ;;
+	da-*) echo dk ;;
+	nb-*|nn-*|no-*) echo no ;;
+	fi-*) echo "fi" ;;
+	pl-*) echo pl ;;
+	cs-*) echo cz ;;
+	sk-*) echo sk ;;
+	hu-*) echo hu ;;
+	tr-*) echo tr ;;
+	ja-*) echo jp ;;
+	ko-*) echo kr ;;
+	ru-*) echo us,ru ;;
+	uk-*) echo us,ua ;;
+	el-*) echo us,gr ;;
+	he-*) echo us,il ;;
+	ar-*) echo us,ara ;;
+	*) echo us ;;
+	esac
+}
+
+# Firefox asks websites for pages in the firmware's language first, then in English.
+write_profile() {
+	local language=$1 languages="en-US, en"
+	mkdir -p "$PROFILE"
+	case "$language" in
+	""|en-US) ;;
+	*-*) languages="$language, ${language%%-*}, $languages" ;;
+	*) languages="$language, $languages" ;;
+	esac
+	printf 'user_pref("intl.accept_languages", "%s");\n' "$languages" > "$PROFILE/user.js"
+	chown -R "$USER_ID:$USER_ID" "$HOME_FOLDER"
+}
+
+start_seat() {
+	mkdir -p "$RUNTIME"
+	chown "$USER_ID:$USER_ID" "$RUNTIME"
+	chmod 700 "$RUNTIME"
+	# seatd opens screens and input devices for the browser's user, who has no rights to them.
+	seatd -g browser &
+	while [ ! -S /run/seatd.sock ]; do sleep 0.02; done
+	log "seatd ready"
+}
+
+has_gpu() {
+	local node
+	for node in /dev/dri/renderD*; do
+		[ -e "$node" ] && return 0
+	done
+	return 1
+}
+
+# Firefox prints lines from /usr/lib/firefox/boot-anything.cfg when it reads its settings and
+# when its first window is drawn.
+note_window() {
+	while ! grep -q "^boot-anything: settings" "$LOG"; do
+		sleep 0.05
+	done
+	log "Firefox runs"
+	while ! grep -q "^boot-anything: widget-first-paint\|^boot-anything: browser-delayed" "$LOG"; do
+		sleep 0.05
+	done
+	log "browser window shown"
+}
+
+run_browser() {
+	local keyboard=$1
+	# Without a GPU driver, only the firmware's frame buffer is there: draw in software.
+	has_gpu || export WLR_RENDERER=pixman
+	# su keeps the environment apart from HOME, USER and SHELL, and adds the user's groups.
+	# shellcheck disable=SC2016 # The user's shell expands these.
+	env XDG_RUNTIME_DIR="$RUNTIME" LIBSEAT_BACKEND=seatd XKB_DEFAULT_LAYOUT="$keyboard" \
+		XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle MOZ_ENABLE_WAYLAND=1 MOZ_CRASHREPORTER_DISABLE=1 NO_AT_BRIDGE=1 \
+		BROWSER_PROFILE="$PROFILE" BOOT_ANYTHING_URL="${BOOT_ANYTHING_URL:-}" \
+		su -s /bin/sh -c 'exec cage -d -- firefox --no-remote --profile "$BROWSER_PROFILE" ${BOOT_ANYTHING_URL:+"$BOOT_ANYTHING_URL"}' browser
+}
+
+main() {
+	local keyboard status files
+	/bin/busybox --install -s
+	# The processes of this PID namespace, which ends with this script.
+	mount -t proc proc /proc
+	mkdir -p /dev/shm
+	mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+	prepare_files &
+	files=$!
+	load_graphics
+	start_udev
+	keyboard=${BOOT_ANYTHING_KEYBOARD:-$(keyboard_of "${BOOT_ANYTHING_LANGUAGE:-}")}
+	write_profile "${BOOT_ANYTHING_LANGUAGE:-}"
+	start_seat
+	wait "$files"
+	log "starting Firefox, keyboard $keyboard"
+	note_window &
+	run_browser "$keyboard"
+	status=$?
+	log "Firefox ended with $status"
+	return "$status"
+}
+
+main >>"$LOG" 2>&1
