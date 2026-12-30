@@ -108,16 +108,16 @@ class Handler(BaseHTTPRequestHandler):
             servers, name = self.bootanything.stick(link_id)
         except remote.RemoteError as error:
             return self._send_json({"field": "remote", "error": str(error)}, HTTPStatus.BAD_REQUEST)
-        loader = (BOOT_FILES / "ipxe.efi").read_bytes()
+        files = media.stick_files(BOOT_FILES / "ipxe.efi", media.render_autoexec(servers, name))
         file_name = f"boot-anything-{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}.img"
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(media.image_size()))
+        self.send_header("Content-Length", str(media.image_size(files)))
         self.send_header("Content-Disposition", f'attachment; filename="{file_name}"')
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         if self.command != "HEAD":
-            media.make_stick(self.wfile, loader, servers, name)
+            media.write_image(self.wfile, files)
 
     # Who asks
 

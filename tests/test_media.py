@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import io
+import random
 import re
 import struct
+import tempfile
 import unittest
 import uuid
 import zlib
+from pathlib import Path
 
 from bootanything import media
 
@@ -16,7 +19,7 @@ ESP = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
 LOADER = b"MZ" + bytes(range(256)) * 600  # About 150 KB, so that it spans many clusters.
 
 
-def make_image(files: dict[str, bytes]) -> bytes:
+def make_image(files: dict[str, media.Content]) -> bytes:
     output = io.BytesIO()
     media.write_image(output, files)
     return output.getvalue()
@@ -52,7 +55,8 @@ class Fat32Reader:
 
     def content(self, cluster: int) -> bytes:
         size = self.sector * self.per_cluster
-        return b"".join(self.data[self.data_start + (c - 2) * size:][:size] for c in self.chain(cluster))
+        starts = (self.data_start + (c - 2) * size for c in self.chain(cluster))
+        return b"".join(self.data[start:start + size] for start in starts)
 
     def entries(self, cluster: int) -> dict[str, tuple[int, int, int]]:
         """Name to (attributes, first cluster, size), with long names where there are any."""
@@ -94,7 +98,7 @@ class ImageTest(unittest.TestCase):
     image = make_image(files)
 
     def test_image_has_the_announced_size(self):
-        self.assertEqual(len(self.image), media.image_size())
+        self.assertEqual(len(self.image), media.image_size(self.files))
 
     def test_both_partition_tables_are_valid_and_point_at_each_other(self):
         last = len(self.image) // SECTOR - 1
@@ -156,9 +160,30 @@ class ImageTest(unittest.TestCase):
         for path, content in files.items():
             self.assertEqual(reader.read(path), content)
 
-    def test_files_that_do_not_fit_are_refused(self):
-        with self.assertRaisesRegex(media.MediaError, "do not fit"):
-            make_image({"EFI/BOOT/BOOTX64.EFI": bytes(media.IMAGE_BYTES)})
+    def test_large_files_are_copied_from_disk_into_larger_clusters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            browser = Path(folder) / "browser.img"
+            browser.write_bytes(random.Random(1).randbytes((1 << 20) + 1) * 300)
+            files = {"EFI/BOOT/BOOTX64.EFI": LOADER, "EFI/BOOT/browser.img": browser, "EFI/BOOT/empty.txt": b"",
+                     "EFI/BOOT/settings.txt": b"start = browser\n"}
+            image = make_image(files)
+            self.assertEqual(len(image), media.image_size(files))
+            reader = Fat32Reader(partition_of(image))
+            self.assertGreaterEqual(reader.per_cluster * reader.sector, 4096)
+            self.assertGreaterEqual((reader.total * reader.sector - reader.data_start) // 4096, 65525)
+            self.assertEqual(reader.data_start % 4096, 0)
+            self.assertEqual(reader.read("EFI/BOOT/BOOTX64.EFI"), LOADER)
+            self.assertEqual(reader.read("EFI/BOOT/settings.txt"), b"start = browser\n")
+            self.assertEqual(reader.read("EFI/BOOT/empty.txt"), b"")
+            self.assertTrue(reader.read("EFI/BOOT/browser.img") == browser.read_bytes())
+
+    def test_a_file_that_fat32_cannot_store_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            huge = Path(folder) / "huge.img"
+            with huge.open("wb") as file:
+                file.truncate(1 << 32)
+            with self.assertRaisesRegex(media.MediaError, "huge.img is larger than 4 GB"):
+                media.write_image(io.BytesIO(), {"huge.img": huge})
 
 
 class ScriptTest(unittest.TestCase):
