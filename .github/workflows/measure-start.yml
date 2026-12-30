@@ -1,0 +1,37 @@
+name: Measure the start of the small Linux
+
+# Started by hand. GitHub's computers run virtual PCs at nearly full speed, so these times say more
+# than an emulated PC on another kind of processor. They are still not those of a real PC.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Build the Linux from this commit, and measure it with this branch's script
+        default: ""
+      runs:
+        description: How often to start it
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REVISION: ${{ inputs.revision || github.sha }}
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git worktree add --detach "$RUNNER_TEMP/measured" "$REVISION"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin ovmf python3-pil qemu-system-x86 zstd
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          sudo ln -s /usr/bin/gcc /usr/local/bin/x86_64-linux-gnu-gcc || true
+          lscpu | grep 'Model name'
+      - run: /usr/bin/python3 "$RUNNER_TEMP/measured/linux/build.py"
+      - run: /usr/bin/python3 tests/measure_start.py --accel kvm --runs "$RUNS" "$RUNNER_TEMP"/measured/linux/out/*.efi
