@@ -12,7 +12,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
-from . import iscsi, media, menu, prepare, remote, settings as settings_module, wake, wifi
+from . import cloud, iscsi, media, menu, prepare, remote, settings as settings_module, wake, wifi
 from .autoinstall import AutoInstalls
 from .catalog import BY_ID, SYSTEMS
 from .computers import Computers
@@ -21,11 +21,12 @@ from .fileshare import FileShare, find_samba
 from .games import WITH_OWN_FILES, find_files
 from .hardware import HardwareStore, ReportError, form_text
 from .images import ImageError, Images
+from .mcp import BRIDGE_FILE, AiAccess
 from .netboot import UEFI_FILE, Dnsmasq
-from .network import Interface, find_interface, find_reply_interface, is_computer_at, list_interfaces
+from .network import Interface, find_interface, find_reply_interface, is_computer_at, list_interfaces, web_server_answers
 from .rules import COUNTDOWN_S, OneTimeStarts, StartError, Target
 from .secureboot import SIGNED_SHIM, SecureBootError, secure_boot_starts
-from .settings import Settings
+from .settings import BootMethod, Settings
 from .signedboot import SignedBoot
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ CHECK_INTERVAL_S = 5
 LOW_SPACE_BYTES = 5 * 10 ** 9
 LOW_SPACE = ("This server is almost full. Computers that run from network disks stop working when it is. Delete "
              "systems or images that you no longer need.")
+BROWSER = "browser"
+"""The system in catalog.py whose folder holds Boot-Anything Linux and its images."""
 IN_CONTAINER = os.environ.get("BOOT_ANYTHING_CONTAINER") == "1"
 
 
@@ -76,6 +79,8 @@ class BootAnything:
         self.signed_boot = SignedBoot(self._tftp_folder, folder / "secureboot", BOOT_FILES)
         self._is_signed = False
         self.remote = remote.RemoteLinks(folder / "remote.json")
+        self.cloud = cloud.Cloud(folder, self.systems_folder, self._cloud_offer)
+        self.ai = AiAccess(folder / "ai-assistants.json", None if IN_CONTAINER else BRIDGE_FILE)
         self._dnsmasq = Dnsmasq(folder, self._tftp_folder, self.computers.read_dnsmasq_line)
         self._lock = threading.RLock()
         self._serving: Interface | None = None
@@ -100,7 +105,9 @@ class BootAnything:
     # Network boot
 
     def watch(self, stopped: threading.Event) -> None:
-        """Keep network boot in step with the network until `stopped` is set."""
+        """Keep network boot in step with the network, and the cloud folder with its systems, until
+        `stopped` is set."""
+        self.cloud.start()
         while True:
             try:
                 self._check()
@@ -108,6 +115,7 @@ class BootAnything:
                 log.exception("Checking the network failed")
             if stopped.wait(CHECK_INTERVAL_S):
                 break
+        self.cloud.stop()
         with self._lock:
             self._dnsmasq.stop()
             self.file_share.stop()
@@ -120,19 +128,17 @@ class BootAnything:
         self._service, self._problem = service, problem
 
     def _halt(self, service: Service, problem: str = "") -> None:
+        self._serving = None
         self._dnsmasq.stop()
         self.file_share.stop()
         if service is Service.SETUP:  # Otherwise computers that run already keep their disks.
             self._disk_server.stop()
-        self._serving = None
         self._set(service, problem)
 
     def _check(self) -> None:
         with self._lock:
             if self.settings is None:
                 return self._halt(Service.SETUP)
-            if self._paused:
-                return self._halt(Service.PAUSED)
             interface = find_interface(self.settings.interface)
             if interface is None:
                 return self._halt(
@@ -147,6 +153,13 @@ class BootAnything:
                 return self._halt(
                     Service.PROBLEM, f"A VPN redirects this network through {reply_interface}, so replies would never "
                     "reach the computers. Disconnect the VPN, or allow local network access in its settings.")
+            if self._paused:
+                # A PC already loading may still need its files, Windows share or network disk.
+                self._dnsmasq.stop()
+                self._serving = interface
+                return self._set(Service.PAUSED)
+            if self.settings.boot_method is BootMethod.HTTP:
+                return self._serve_http(interface)
             if self._serving != interface or self._is_signed != self._wants_signed_files():
                 return self._serve(interface)
             if failure := self._dnsmasq.check_failure():
@@ -156,6 +169,18 @@ class BootAnything:
                 Service.STARTING if self._dnsmasq.is_waiting else Service.RUNNING,
                 "Type your password in the terminal window where Boot-Anything runs."
                 if self._dnsmasq.is_waiting and os.geteuid() else "")
+
+    def _serve_http(self, interface: Interface) -> None:
+        if self._serving != interface:
+            self._dnsmasq.stop()
+            self._is_signed = False
+            # Only at the start: later, a server that is busy with many PCs may answer late.
+            if not web_server_answers(interface, self.port):
+                return self._halt(Service.PROBLEM, f"The website did not answer at {interface.address}:{self.port}. "
+                                  f"Check that the firewall allows TCP port {self.port}.")
+            self._serving = interface
+        self._serve_windows(interface)
+        self._set(Service.RUNNING)
 
     def _serve_windows(self, interface: Interface) -> None:
         """Share what Windows needs: its setup files, and the disks of images."""
@@ -211,6 +236,10 @@ class BootAnything:
     def stick(self, link_id: str | None) -> tuple[media.Servers, str]:
         """Where a stick looks for Boot-Anything, and its name: this network, or with `link_id` only that link."""
         if link_id is None:
+            if self.settings and self.settings.boot_method is BootMethod.HTTP:
+                if self._serving is None:
+                    raise remote.RemoteError("Connect this server to the chosen network before making a stick.")
+                return media.Servers((self._base_url(self._serving),)), "this network"
             interface = find_interface(self.settings.interface) if self.settings else None
             addresses = [interface.address] if interface else []
             return media.Servers(media.local_bases(addresses, self.port), self.port), "this network"
@@ -218,6 +247,16 @@ class BootAnything:
         if self.remote.address is None:
             raise remote.RemoteError("Enter this server's internet address first.")
         return media.Servers((link.base(self.remote.address),)), link.name
+
+    def linux_stick(self) -> dict[str, media.Content]:
+        """The files of a stick with the web browser, cloud sign-in and Wi-Fi, which knows this server."""
+        interface = find_interface(self.settings.interface) if self.settings else None
+        server = f"{interface.address}:{self.port}" if interface else ""
+        folder = self.systems_folder / BROWSER
+        files = media.linux_stick_files(folder, media.render_linux_settings(server))
+        if signed := self.signed_boot.sign_linux(folder / media.LINUX_LOADER):
+            files[media.LOADER_PATH] = signed
+        return files
 
     # What the website can do
 
@@ -278,6 +317,15 @@ class BootAnything:
         with self._lock:
             self._serving = None
         self._check()
+
+    def _cloud_offer(self) -> tuple[Settings | None, set[str]]:
+        """What the cloud folder can hold: the systems that are ready here, with this server's settings."""
+        return self.settings, self.library.ready()
+
+    def choose_cloud_systems(self, values: dict[str, Any]) -> None:
+        systems = values.get("systems")
+        self.cloud.choose([str(item) for item in systems] if isinstance(systems, list) else [],
+                          str(values.get("password") or ""), self.settings.password if self.settings else "")
 
     def wifi_menu(self) -> str | None:
         """What the one-file Linux shows on computers without a network cable."""
@@ -341,7 +389,8 @@ class BootAnything:
     def pause(self, paused: bool) -> None:
         with self._lock:
             self._paused = paused
-            self._serving = None
+            if not paused:
+                self._serving = None
         self._check()
 
     def state(self) -> dict[str, Any]:
@@ -398,11 +447,25 @@ class BootAnything:
                     for link in self.remote.list()
                 ],
             },
+            "cloud": self.cloud.state(),
+            "ai": self.ai.state(),
             "free_bytes": disk.free,
             "log": list(self._dnsmasq.lines)[-60:],
         }
 
     # What booting computers read
+
+    def serves_boot_file(self, address: str, path: str) -> bool:
+        """Check the server address a PC reached, not the PC's own subnet."""
+        interface = self._serving
+        if interface is None or address not in (interface.address, "127.0.0.1"):
+            return False
+        return not self._paused or not (
+            path in ("/boot/ipxe.efi", "/boot/autoexec.ipxe", "/boot/wifi.json") or path.endswith("/menu.ipxe"))
+
+    def local_autoexec(self) -> str | None:
+        interface = self._serving
+        return menu.render_autoexec(self._base_url(interface)) if interface else None
 
     def menu(self, mac: str) -> str | None:
         if self.settings is None:

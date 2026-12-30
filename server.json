@@ -1,0 +1,50 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.leopck/boot-anything",
+  "title": "Boot-Anything",
+  "description": "Read PCs, hardware reports and network start progress from your own Boot-Anything server.",
+  "version": "1.1.0",
+  "websiteUrl": "https://github.com/leopck/Boot-Anything/blob/main/docs/ai-assistants.md",
+  "repository": {
+    "url": "https://github.com/leopck/Boot-Anything",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/leopck/boot-anything:1.1.0",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "python"
+        },
+        {
+          "type": "positional",
+          "value": "-m"
+        },
+        {
+          "type": "positional",
+          "value": "bootanything.mcp_stdio"
+        },
+        {
+          "type": "positional",
+          "valueHint": "url",
+          "description": "The MCP address of your Boot-Anything server, as its dashboard shows it under AI assistants, such as http://192.168.1.20:8080/mcp",
+          "isRequired": true
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "BOOT_ANYTHING_AI_TOKEN",
+          "description": "The token from the dashboard of your Boot-Anything server, under AI assistants",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

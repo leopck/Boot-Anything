@@ -33,6 +33,9 @@ USER_AGENT = "Boot-Anything (+https://github.com/leopck/Boot-Anything)"
 VERSION_FILE = "version.txt"
 UBUNTU_IMAGES = "https://images.maas.io/ephemeral-v3/stable"
 ALPINE_RELEASES = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64"
+OWN_RELEASES = "https://github.com/leopck/Boot-Anything/releases"
+LINUX_FILES = ("boot-anything-linux.efi", "wifi.img", "browser.img")
+"""Boot-Anything Linux and its images, which pin each other: they come from one release together."""
 
 
 class DownloadError(Exception):
@@ -207,10 +210,21 @@ def _gameboy() -> Release:
                   "44bebcf26ca17a5dc37d9d576cb28c1fd8d3fcb2e11b150c29f6be394d4eed4e"))
 
 
+def _browser() -> Release:
+    """Boot-Anything Linux with the browser, from this project's latest release on GitHub."""
+    with _open(f"{OWN_RELEASES}/latest") as response:
+        # GitHub answers with a redirect to the release's own page, whose address ends in its tag.
+        tag = urlsplit(response.geturl()).path.rsplit("/", 1)[1]
+    folder = f"{OWN_RELEASES}/download/{tag}"
+    checksums = _read(f"{folder}/SHA256SUMS")
+    return Release(tag, {name: RemoteFile(f"{folder}/{name}", find_checksum(checksums, name)) for name in LINUX_FILES})
+
+
 RELEASES: dict[str, Callable[[], Release]] = {
     "ubuntu": lambda: _ubuntu(UBUNTU_LTS),
     "ubuntu-older": lambda: _ubuntu(UBUNTU_OLDER),
     "debian-live": _debian_live,
+    "browser": _browser,
     "alpine": _alpine,
     "arch": _arch,
     "memtest": _memtest,

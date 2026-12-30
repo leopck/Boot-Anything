@@ -16,10 +16,13 @@ from unittest import mock
 from bootanything import __main__ as command, app, catalog, downloads, fileshare, menu, network, settings, signedboot
 from bootanything.computers import Computers
 from bootanything.server import Server
+from tests.test_hardware import make_report
 
 HOME = network.Interface("eth0", "Ethernet", "192.168.1.20", "255.255.255.0", "192.168.1.1")
 OFFICE = network.Interface("eth0", "Ethernet", "10.1.0.20", "255.255.0.0", "10.1.0.1")
 MAC = "52:54:00:12:34:56"
+PC = f"/boot/from/{MAC.replace(':', '-')}"
+LOOPBACK = network.Interface("eth0", "Ethernet", "127.0.0.1", "255.0.0.0", None)
 
 
 def values(**changes):
@@ -101,6 +104,19 @@ class SettingsTest(unittest.TestCase):
         self.rejects("password", password="a b c d")
         self.rejects("autostart", autostart="gparted")
         self.rejects("ssh_keys", ssh_keys="-----BEGIN OPENSSH PRIVATE KEY-----")
+
+    def test_settings_saved_before_http_boot_keep_pxe_and_secure_boot(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "settings.json")
+            path.write_text(json.dumps(values(secure_boot=True)))
+            saved = settings.load(path)
+            self.assertIs(saved.boot_method, settings.BootMethod.PXE)
+            self.assertTrue(saved.secure_boot)
+            self.assertEqual(saved.router, HOME.router)
+
+    def test_rejects_unknown_boot_methods_and_unsigned_http_boot_with_secure_boot(self) -> None:
+        self.rejects("boot_method", boot_method="other")
+        self.rejects("boot_method", boot_method="http", secure_boot=True)
 
     def test_saved_file_is_private_and_reads_back(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -322,6 +338,19 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(response.status, 404, path)
             self.assertNotIn(self.bootanything.key, content)
 
+    def test_pc_report_needs_the_key(self):
+        self.bootanything.hardware.record(MAC, make_report())
+        self.assertEqual(self.ask("GET", f"/report?pc={MAC}", signed_in=False)[0].status, 401)
+        response, _ = self.ask("GET", f"/report?pc={MAC}")
+        page = response.headers["Location"]
+        self.assertEqual(self.ask("GET", page, signed_in=False)[0].status, 401)
+        response, content = self.ask("GET", page)
+        self.assertEqual((response.status, response.headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+        self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
+        self.assertIn("<h1>Boot-Anything Lab Test PC 3000</h1>", content)
+        response, content = self.ask("GET", f"{page}.json")
+        self.assertEqual(json.loads(content)["pc"]["model"], "Test PC 3000")
+
     def test_browser_can_ask_for_everything_at_once(self):
         self.assertGreaterEqual(self.server.request_queue_size, 64)
         response, content = self.ask("GET", "/Figtree.ttf", signed_in=False)
@@ -340,6 +369,117 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/api/settings", values())[0].status, 200)
         self.assertIn("menu Install", self.ask("GET", f"/boot/from/{MAC.replace(':', '-')}/menu.ipxe", signed_in=False)[1])
         self.dnsmasq.start.assert_called_once_with(HOME, "snponly.efi")
+
+    def test_http_boot_serves_the_full_loader_and_the_same_address_to_the_stick(self) -> None:
+        self.interface = LOOPBACK
+        for path in ("/boot/ipxe.efi", "/boot/autoexec.ipxe"):
+            self.assertEqual(self.ask("GET", path, signed_in=False)[0].status, 404)
+        response, body = self.ask("POST", "/api/settings", values(boot_method="http"))
+        self.assertEqual(response.status, 200)
+        base = f"http://127.0.0.1:{self.server.server_port}/boot"
+        self.assertEqual(json.loads(body)["service"], {"state": "running", "problem": "", "url": base})
+        self.assertEqual(settings.load(Path(self.folder.name, "settings.json")).boot_method, settings.BootMethod.HTTP)
+        response, _ = self.ask("HEAD", "/boot/ipxe.efi", signed_in=False)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(int(response.headers["Content-Length"]), (app.BOOT_FILES / "ipxe.efi").stat().st_size)
+        _, script = self.ask("GET", "/boot/autoexec.ipxe", signed_in=False, Host="foreign.example")
+        self.assertEqual(script, menu.render_autoexec(base))
+        self.assertIn("menu Install", self.ask("GET", f"{PC}/menu.ipxe", signed_in=False)[1])
+        stick, _ = self.bootanything.stick(None)
+        self.assertEqual(stick.bases, (base,))
+        self.assertIsNone(stick.port)
+        self.dnsmasq.start.assert_not_called()
+        self.assertFalse(Path(self.folder.name, "tftp", "autoexec.ipxe").exists())
+
+    def test_switching_to_http_stops_pxe_and_ignores_its_old_failure(self) -> None:
+        self.interface = LOOPBACK
+        self.bootanything.change_settings(values())
+        self.dnsmasq.check_failure.return_value = "dnsmasq failed"
+        self.bootanything.change_settings(values(boot_method="http"))
+        self.dnsmasq.stop.assert_called()
+        self.bootanything._check()
+        self.assertEqual(self.bootanything.state()["service"]["state"], "running")
+        self.dnsmasq.start.assert_called_once_with(LOOPBACK, "snponly.efi")
+        self.bootanything.change_settings(values(boot_method="pxe"))
+        self.assertEqual(self.dnsmasq.start.call_count, 2)
+
+    def test_http_boot_needs_a_reply_on_the_chosen_network(self) -> None:
+        self.interface = LOOPBACK
+        self.bootanything.change_settings(values(boot_method="http"))
+        with mock.patch("bootanything.app.find_reply_interface", return_value="utun1"):
+            self.bootanything._check()
+            self.assertIn("VPN", self.bootanything.state()["service"]["problem"])
+            self.assertEqual(self.ask("GET", "/boot/autoexec.ipxe", signed_in=False)[0].status, 404)
+        self.server.shutdown()
+        self.server.server_close()
+        self.bootanything._check()
+        self.assertEqual(self.bootanything.state()["service"]["state"], "problem")
+        self.assertIn(str(self.server.server_port), self.bootanything.state()["service"]["problem"])
+        self.dnsmasq.start.assert_not_called()
+
+    def test_a_late_answer_of_the_busy_website_does_not_stop_pcs_that_are_loading(self) -> None:
+        self.interface = LOOPBACK
+        self.bootanything.change_settings(values(boot_method="http"))
+        with mock.patch("bootanything.app.web_server_answers", return_value=False):
+            self.bootanything._check()
+        self.assertEqual(self.bootanything.state()["service"]["state"], "running")
+        self.assertEqual(self.ask("GET", "/boot/autoexec.ipxe", signed_in=False)[0].status, 200)
+
+    def test_pause_keeps_files_for_a_pc_already_loading_without_using_its_next_start(self) -> None:
+        self.interface = LOOPBACK
+        self.bootanything.change_settings(values(boot_method="http"))
+        self.assertEqual(self.ask("GET", f"{PC}/menu.ipxe", signed_in=False)[0].status, 200)
+        ubuntu = self.bootanything.systems_folder / "ubuntu"
+        ubuntu.mkdir(exist_ok=True)
+        (ubuntu / "vmlinuz").write_text("kernel")
+        self.bootanything.start_once(MAC, {"target": "disk"})
+        self.bootanything.pause(True)
+        for path in ("/boot/ipxe.efi", "/boot/autoexec.ipxe", "/boot/wifi.json", f"{PC}/menu.ipxe"):
+            self.assertEqual(self.ask("GET", path, signed_in=False)[0].status, 404, path)
+        self.assertEqual(self.ask("GET", f"{PC}/systems/ubuntu/vmlinuz", signed_in=False)[1], "kernel")
+        seed = self.ask("GET", f"{PC}/seed/user-data", signed_in=False)[1]
+        self.assertEqual(json.loads(seed.split("\n", 1)[1])["users"][0]["name"], "ubuntu")
+        self.assertEqual(self.bootanything.one_time_starts.list()[0]["state"], "waiting")
+        self.bootanything.pause(False)
+        self.assertEqual(self.ask("GET", f"{PC}/menu.ipxe", signed_in=False)[0].status, 200)
+        self.assertEqual(self.bootanything.one_time_starts.list()[0]["state"], "used")
+
+    def test_pause_keeps_the_image_script_for_a_pc_that_already_got_the_menu(self) -> None:
+        self.bootanything.change_settings(values())
+        images = self.bootanything.images
+        self.addCleanup(images.stop)
+        with mock.patch("bootanything.images.GIB", 1 << 22):
+            images.create("Lab", "windows", 40, 6, MAC)
+            image_id = images.list()[0]["id"]
+            path = f"images/{image_id}/start.ipxe"
+            self.assertIn(path, self.ask("GET", f"{PC}/menu.ipxe", signed_in=False)[1])
+            self.bootanything.pause(True)
+            _, script = self.ask("GET", f"{PC}/{path}", signed_in=False)
+            self.assertIn(f"iscsi:{HOME.address}::", script)
+
+    def test_wrong_network_stops_all_local_files_even_while_paused_but_not_remote_links(self) -> None:
+        self.interface = LOOPBACK
+        self.bootanything.change_settings(values(boot_method="http"))
+        for path in ("/boot/ipxe.efi", "/boot/autoexec.ipxe"):
+            response, _ = self.ask("GET", path, signed_in=False, Forwarded="for=203.0.113.7")
+            self.assertEqual(response.status, 403)
+        self.bootanything.pause(True)
+        self.interface = OFFICE
+        self.bootanything._check()
+        self.assertEqual(self.bootanything.state()["service"]["state"], "wrong_network")
+        for path in ("/boot/ipxe.efi", "/boot/autoexec.ipxe", "/boot/menu.png", f"{PC}/menu.ipxe",
+                     f"{PC}/seed/user-data", f"{PC}/report"):
+            self.assertEqual(self.ask("GET", path, signed_in=False)[0].status, 404, path)
+        self.assertEqual(self.ask("POST", f"{PC}/hardware", signed_in=False)[0].status, 404)
+        remote = self.bootanything.remote
+        remote.set_address("https://boot.example.org")
+        token = remote.create("Away").token
+        path = f"/remote/{token}/boot"
+        response, script = self.ask("GET", f"{path}/autoexec.ipxe", signed_in=False, Forwarded="for=203.0.113.7")
+        self.assertEqual(response.status, 200)
+        self.assertIn(f"set base https://boot.example.org{path}", script)
+        self.assertEqual(self.ask("HEAD", f"{path}/ipxe.efi", signed_in=False)[0].status, 200)
+        self.assertEqual(self.ask("HEAD", "/remote/invalid/boot/ipxe.efi", signed_in=False)[0].status, 404)
 
     def test_hands_out_signed_files_once_they_are_here(self):
         signed = self.bootanything.signed_boot
@@ -366,6 +506,7 @@ class ServerTest(unittest.TestCase):
         self.interface = OFFICE
         self.bootanything._check()
         self.assertEqual(self.bootanything.state()["service"]["state"], "wrong_network")
+        self.assertEqual(self.ask("GET", f"{PC}/seed/user-data", signed_in=False)[0].status, 404)
         self.dnsmasq.start.assert_called_with(moved, "snponly.efi")
         self.ask("POST", "/api/network/accept", {})
         self.dnsmasq.start.assert_called_with(OFFICE, "snponly.efi")

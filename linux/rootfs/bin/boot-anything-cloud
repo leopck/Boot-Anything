@@ -1,0 +1,457 @@
+#!/bin/sh
+# shellcheck shell=dash
+# Boot-Anything's cloud client: signs in to OneDrive or Google Drive with a code that the person types
+# on a phone or another computer, lists the systems in the Boot-Anything folder there, downloads the
+# chosen one, checks every piece of it as it arrives, and starts it with boot-anything-wifi start.
+#
+# The folder and its manifest are described in bootanything/cloud.py; the two services and
+# Boot-Anything's registration at each are in /etc/boot-anything/cloud_apps.json.
+#
+# Tokens stay in variables of this script, which ends when the PC starts the system or the person
+# goes back. They reach curl on its standard input, never on its command line, and are never logged.
+#
+# BOOT_ANYTHING_RUN and BOOT_ANYTHING_CLOUD_APPS move /run and the apps file, for tests on another
+# computer (tests/test_cloud.py).
+
+RUN=${BOOT_ANYTHING_RUN:-/run}
+APPS=${BOOT_ANYTHING_CLOUD_APPS:-/etc/boot-anything/cloud_apps.json}
+CLOCK_FILE=/run/network-clock
+CLOCK_WAIT_S=20
+CONNECT_TIMEOUT_S=15
+REQUEST_TIMEOUT_S=120
+PIECE_TIMEOUT_S=600
+PIECE_TRIES=4
+REFRESH_EARLY_S=120
+MAX_RETRY_WAIT_S=60
+GRANT="urn:ietf:params:oauth:grant-type:device_code"
+MANIFEST_QUERY="appProperties has { key='boot_anything' and value='manifest' } and trashed=false"
+NL='
+'
+
+# Pages, settings and the network, shared with the home menu.
+# shellcheck source=/dev/null
+. boot-anything-network
+
+PAGE=$RUN/cloud-page
+MANIFEST=$RUN/cloud-manifest.json
+WORK=$RUN/next
+
+SERVICE=""
+LABEL=""
+ACCOUNT=""
+ACCESS=""
+REFRESH=""
+EXPIRES_AT=0
+BODY=""
+STATUS=""
+RETRY_AFTER=""
+FAILURE=""
+
+log() {
+	echo "boot-anything-cloud: $*" >&2
+}
+
+status_line() {
+	local address=""
+	[ ! -r /run/network ] || read -r _ address < /run/network
+	add status "${ACCOUNT:-Your cloud}" "$address"
+}
+
+# One value of the chosen service in the apps file. Google has a client of its own for PCs, in the
+# same project, so that sign-ins of PCs never push out the website's: Google keeps at most 100 per
+# account and client.
+app() {
+	jq -r --arg service "$SERVICE" --arg name "$1" \
+		'.[$service] | if (.["pc_" + $name] // "") != "" then .["pc_" + $name] else .[$name] // "" end' "$APPS"
+}
+
+# Sets LABEL, CLIENT_ID, CLIENT_SECRET, SCOPE, DEVICE_CODE_URL, TOKEN_URL and API_URL for the
+# chosen service, read once. jq quotes each value for the shell.
+load_app() {
+	eval "$(jq -r --arg service "$SERVICE" '.[$service] | (.pc_client_id // "") as $pc
+		| @sh "LABEL=\(.label) SCOPE=\(.scope) DEVICE_CODE_URL=\(.device_code_url) TOKEN_URL=\(.token_url) API_URL=\(.api_url)",
+		  if $pc != "" then @sh "CLIENT_ID=\($pc) CLIENT_SECRET=\(.pc_client_secret // "")"
+		  else @sh "CLIENT_ID=\(.client_id) CLIENT_SECRET=\(.client_secret // "")" end' "$APPS")"
+}
+
+# One value of the last answer.
+answer() {
+	printf '%s' "$BODY" | jq -r "$1" 2>/dev/null
+}
+
+# Requests
+
+# A line of curl's configuration that adds a form field. Values with quotes or backslashes do not
+# occur in codes and tokens.
+field() {
+	printf 'data-urlencode = "%s=%s"\n' "$1" "$2"
+}
+
+bearer() {
+	printf 'header = "Authorization: Bearer %s"\n' "$ACCESS"
+}
+
+client() {
+	field client_id "$CLIENT_ID"
+	[ -z "$CLIENT_SECRET" ] || field client_secret "$CLIENT_SECRET"
+}
+
+# Without a battery, or set by Windows to local time, the PC's clock can be so wrong that no
+# certificate seems valid. The home menu asks a time server in the background; wait for it.
+wait_for_clock() {
+	local second=0
+	[ ! -e "$CLOCK_FILE" ] || return 1
+	say clock "Setting the clock" "Certificates of the cloud cannot be checked while this PC's clock is wrong."
+	while [ "$second" -lt "$CLOCK_WAIT_S" ] && [ ! -e "$CLOCK_FILE" ]; do
+		sleep 1
+		second=$((second + 1))
+	done
+	[ -e "$CLOCK_FILE" ]
+}
+
+# Sends one request and sets BODY, RETRY_AFTER and STATUS ("000" without an answer). The first
+# argument is curl configuration with secrets, the others are curl's own options. Waits as the
+# service asks when it is busy: 429, 5xx, and Google's 403 for too many requests.
+call() {
+	local secrets=$1 result code tries=0 rest
+	shift
+	while true; do
+		result=$(printf '%s' "$secrets" | curl -sS --connect-timeout "$CONNECT_TIMEOUT_S" -K - \
+			-w '\n%header{retry-after}\n%{http_code}' "$@")
+		code=$?
+		if [ "$code" = 60 ] && wait_for_clock; then
+			continue
+		fi
+		STATUS=${result##*"$NL"}
+		rest=${result%"$NL"*}
+		RETRY_AFTER=${rest##*"$NL"}
+		BODY=${rest%"$NL"*}
+		[ "$code" = 0 ] || { log "curl ended with $code"; STATUS=000; }
+		[ "$code" = 60 ] && FAILURE="The certificate of $(echo "$API_URL" | cut -d / -f 3) cannot be checked. Check this PC's clock in its firmware settings."
+		case "$STATUS" in
+		429|500|502|503|504) ;;
+		403) case "$BODY" in *RateLimitExceeded*|*rateLimitExceeded*) ;; *) return 0 ;; esac ;;
+		*) return 0 ;;
+		esac
+		tries=$((tries + 1))
+		[ "$tries" -lt 4 ] || return 0
+		case "$RETRY_AFTER" in
+		''|*[!0-9]*) RETRY_AFTER=$((tries * 5)) ;;
+		esac
+		[ "$RETRY_AFTER" -le "$MAX_RETRY_WAIT_S" ] || RETRY_AFTER=$MAX_RETRY_WAIT_S
+		log "$STATUS: waiting ${RETRY_AFTER} s as asked"
+		sleep "$RETRY_AFTER"
+	done
+}
+
+take_tokens() {
+	local refresh
+	ACCESS=$(answer .access_token)
+	refresh=$(answer '.refresh_token // ""')
+	[ -z "$refresh" ] || REFRESH=$refresh
+	EXPIRES_AT=$(( $(date +%s) + $(answer '.expires_in // 3600 | floor') ))
+	[ -n "$ACCESS" ] && [ "$ACCESS" != null ]
+}
+
+refresh() {
+	call "$(client; field refresh_token "$REFRESH"; field grant_type refresh_token)" --max-time "$REQUEST_TIMEOUT_S" \
+		"$TOKEN_URL"
+	[ "$STATUS" = 200 ] && take_tokens
+}
+
+# A request to the service's API with a fresh token; fails only when signed out.
+api() {
+	if [ "$(date +%s)" -ge $((EXPIRES_AT - REFRESH_EARLY_S)) ]; then
+		refresh || { FAILURE="$LABEL no longer accepts the sign-in."; return 1; }
+	fi
+	call "$(bearer)" "$@"
+	if [ "$STATUS" = 401 ]; then
+		refresh || { FAILURE="$LABEL no longer accepts the sign-in."; return 1; }
+		call "$(bearer)" "$@"
+	fi
+	[ "$STATUS" != 401 ]
+}
+
+# Choosing the cloud and signing in
+
+describe_service() {
+	case "$1" in
+	onedrive) echo "Sign in with a Microsoft account. Boot-Anything reads only its own folder there, Apps/Boot-Anything." ;;
+	google) echo "Sign in with a Google account. Boot-Anything reads only the files that its own website put there." ;;
+	esac
+}
+
+choose_service() {
+	local services service count=0
+	services=$(jq -r 'to_entries[] | select((.value.pc_client_id // "") + (.value.client_id // "") != "") | .key' \
+		"$APPS" 2>/dev/null)
+	page
+	add title "Start from your cloud"
+	for service in $services; do
+		SERVICE=$service
+		add item "" "$service" globe "$(app label)" "$(describe_service "$service")" \
+			"Filled by" "Your Boot-Anything server"
+		count=$((count + 1))
+	done
+	if [ "$count" = 0 ]; then
+		page
+		add message alert "Not set up yet" "This copy of Boot-Anything has no registration at Microsoft or Google, which signing in to OneDrive or Google Drive needs. Press Esc to go back."
+		status_line
+		show > /dev/null
+		return 1
+	fi
+	add item "" home back "Back" "Returns to the home menu."
+	status_line
+	SERVICE=$(show) || return 1
+	[ "$SERVICE" != home ] || return 1
+	load_app
+}
+
+# Shows the code until the person approved it on another device. Fails when they declined, or
+# chose to go back once the code expired.
+sign_in() {
+	local code address interval device_code deadline left error choice
+	say globe "Asking $LABEL for a code" "This takes a moment."
+	call "$(field client_id "$CLIENT_ID"; field scope "$SCOPE")" --max-time "$REQUEST_TIMEOUT_S" "$DEVICE_CODE_URL"
+	if [ "$STATUS" != 200 ]; then
+		FAILURE="$LABEL gave no sign-in code (${STATUS}). ${FAILURE}"
+		return 1
+	fi
+	code=$(answer .user_code)
+	address=$(answer '.verification_uri // .verification_url')
+	interval=$(answer '.interval // 5')
+	device_code=$(answer .device_code)
+	deadline=$(( $(date +%s) + $(answer '.expires_in | floor') ))
+	while true; do
+		left=$(( (deadline - $(date +%s) + 59) / 60 ))
+		[ "$left" -gt 0 ] || break
+		page
+		add message shield "$code" "On a phone or computer, open ${address#https://} and type this code. Then allow Boot-Anything there. The code works for $left more minutes, for anyone who sees it."
+		add qr "$address"
+		status_line
+		add nowait
+		show
+		sleep "$interval"
+		call "$(client; field device_code "$device_code"; field grant_type "$GRANT")" --max-time "$REQUEST_TIMEOUT_S" \
+			"$TOKEN_URL"
+		if [ "$STATUS" = 200 ] && take_tokens; then
+			return 0
+		fi
+		error=$(answer '.error // ""')
+		case "$error" in
+		authorization_pending) ;;
+		slow_down) interval=$(awk -v interval="$interval" 'BEGIN { print interval + 5 }') ;;
+		access_denied|authorization_declined) FAILURE="The sign-in was declined."; return 1 ;;
+		expired_token|code_expired) break ;;
+		*) FAILURE="$LABEL refused the sign-in (${error:-$STATUS})."; return 1 ;;
+		esac
+	done
+	page
+	add title "The code expired"
+	add item "" again restart "New code" "Shows a new code to type."
+	add item "" home back "Back" "Returns to the home menu."
+	status_line
+	choice=$(show) || return 1
+	[ "$choice" = again ] && sign_in
+}
+
+describe_account() {
+	if [ "$SERVICE" = google ]; then
+		api "$API_URL/about?fields=user" && ACCOUNT=$(answer '.user.emailAddress // ""')
+	else
+		api "$API_URL/me/drive?\$select=owner" && ACCOUNT=$(answer '.owner.user.displayName // ""')
+	fi
+	ACCOUNT=${ACCOUNT:-$LABEL}
+}
+
+# The folder
+
+load_manifest() {
+	local id
+	say globe "Opening your $LABEL" "Looking for the systems that Boot-Anything put there."
+	if [ "$SERVICE" = google ]; then
+		api -G --max-time "$REQUEST_TIMEOUT_S" "$API_URL/files" --data-urlencode "q=$MANIFEST_QUERY" \
+			--data-urlencode "orderBy=modifiedTime desc" --data-urlencode "fields=files(id)" || return 1
+		id=$(answer '.files[0].id // ""')
+		[ -n "$id" ] && api --max-time "$REQUEST_TIMEOUT_S" -o "$MANIFEST" "$API_URL/files/$id?alt=media" || return 1
+	else
+		api -L --max-time "$REQUEST_TIMEOUT_S" -o "$MANIFEST" \
+			"$API_URL/me/drive/special/approot:/manifest.json:/content" || return 1
+	fi
+	if [ "$STATUS" != 200 ] || ! jq -e '.kind == "boot-anything-cloud" and .version == 1' "$MANIFEST" > /dev/null 2>&1; then
+		FAILURE="Your $LABEL has no systems from Boot-Anything yet. On Boot-Anything's website, sign in under Your cloud and choose the systems to put there."
+		return 1
+	fi
+}
+
+systems_page() {
+	page
+	jq -r '.sections[] | ["section", .] | join("\t")' "$MANIFEST" >> "$PAGE"
+	add section Power
+	jq -r '.systems[] | ["item", .section, .id, .icon, .label, .description] + [.facts[][]] | join("\t")' \
+		"$MANIFEST" >> "$PAGE"
+	add item Power home back "Back" "Returns to the home menu."
+	add item Power restart restart "Restart" "Restarts this computer."
+	add item Power poweroff power "Shut down" "Turns this computer off."
+	status_line
+}
+
+file_url() {
+	if [ "$SERVICE" = google ]; then
+		echo "$API_URL/files/$1?alt=media"
+	else
+		echo "$API_URL/me/drive/items/$1/content"
+	fi
+}
+
+sha256_of() {
+	local line
+	line=$(sha256sum "$1")
+	echo "${line%% *}"
+}
+
+# Downloads bytes FIRST to LAST of a file into $WORK/piece, and checks them against EXPECTED.
+# A broken download is tried again after a growing pause. A piece that arrives whole but does not
+# match is loaded once more at once, and then given up on: the same answer twice is the file in
+# the cloud, not the network.
+fetch_piece() {
+	local id=$1 first=$2 last=$3 expected=$4 name=$5 try=0 mismatches=0
+	while [ "$try" -lt "$PIECE_TRIES" ]; do
+		[ "$try" = 0 ] || [ "$mismatches" -gt 0 ] || sleep "$try"
+		try=$((try + 1))
+		# OneDrive answers with a redirect to a ready-made address; curl sends the token only to
+		# the first host.
+		api -L --max-time "$PIECE_TIMEOUT_S" -r "$first-$last" -o "$WORK/piece" "$(file_url "$id")" || return 1
+		case "$STATUS" in
+		200|206)
+			if [ "$(sha256_of "$WORK/piece")" = "$expected" ]; then
+				return 0
+			fi
+			log "a piece of $name does not match (try $try)"
+			FAILURE="$name in your $LABEL does not match its manifest: it was changed or damaged after Boot-Anything put it there. Fill the folder again from Boot-Anything's website."
+			mismatches=$((mismatches + 1))
+			[ "$mismatches" -lt 2 ] || return 1
+			;;
+		*)
+			FAILURE="The download stopped (${STATUS}). Check the network, and try again."
+			mismatches=0
+			;;
+		esac
+	done
+	return 1
+}
+
+# Downloads a file of the manifest into TARGET, piece by piece, showing how far all of them are.
+# Each piece is checked on arrival, so the whole file needs no second reading.
+download() {
+	local name=$1 target=$2 label=$3 id size piece_bytes first=0 last expected
+	# Its id, size and piece size, then the checksum of each piece, one per line.
+	jq -r --arg name "$name" '.files[$name] // empty | .id, .bytes, .piece_bytes, .pieces[]' "$MANIFEST" \
+		> "$WORK/pieces"
+	: > "$target"
+	{
+		if ! read -r id <&3 || ! read -r size <&3 || ! read -r piece_bytes <&3; then
+			FAILURE="The manifest in your $LABEL does not list $name."
+			return 1
+		fi
+		while read -r expected <&3; do
+			last=$((first + piece_bytes - 1))
+			[ "$last" -lt "$size" ] || last=$((size - 1))
+			page
+			add message download "Loading $label" "$((LOADED / 1000000)) of $((TOTAL / 1000000)) MB from your $LABEL. Every piece is checked as it arrives."
+			add progress "$LOADED" "$TOTAL"
+			status_line
+			add nowait
+			show
+			fetch_piece "$id" "$first" "$last" "$expected" "$name" || return 1
+			cat "$WORK/piece" >> "$target" && rm "$WORK/piece"
+			LOADED=$((LOADED + last - first + 1))
+			first=$((last + 1))
+		done
+	} 3< "$WORK/pieces"
+	rm "$WORK/pieces"
+	[ "$first" = "$size" ] || { FAILURE="The manifest in your $LABEL lists too few pieces of $name."; return 1; }
+}
+
+# One value of the chosen system.
+system() {
+	jq -r --arg id "$ID" ".systems[] | select(.id == \$id) | $1" "$MANIFEST"
+}
+
+# Puts kernel, initrds, files and command line into $WORK as boot-anything-wifi start takes them.
+start_system() {
+	local label kind path url
+	ID=$1
+	label=$(system .label)
+	rm -rf "$WORK"
+	mkdir -p "$WORK/files"
+	LOADED=0
+	TOTAL=$(system '[.kernel, .initrds[], .files[] | .bytes] | add')
+	# What to load, one line each: kind, path in the next system ("-" for none), name in the folder
+	# (empty for a file whose text is in the manifest). Tabs in a row would count as one, so the
+	# empty field comes last.
+	system '(["kernel", "-", .kernel.url], (.initrds[] | ["initrd", "-", .url]), (.files[] | ["file", .path, .url])) | join("\t")' \
+		> "$WORK/parts"
+	: > "$WORK/initrd"
+	while IFS='	' read -r kind path url <&4; do
+		case "$kind" in
+		kernel)
+			download "$url" "$WORK/kernel" "$label" || return 1 ;;
+		initrd)
+			download "$url" "$WORK/part" "$label" || return 1
+			cat "$WORK/part" >> "$WORK/initrd" && rm "$WORK/part" ;;
+		file)
+			mkdir -p "$WORK/files${path%/*}"
+			if [ -n "$url" ]; then
+				download "$url" "$WORK/files$path" "$label" || return 1
+			else
+				jq -j --arg id "$ID" --arg path "$path" \
+					'.systems[] | select(.id == $id) | .files[] | select(.path == $path) | .text' "$MANIFEST" \
+					> "$WORK/files$path"
+			fi ;;
+		esac
+	done 4< "$WORK/parts"
+	rm "$WORK/parts"
+	system .args > "$WORK/cmdline"
+	log "starting $label"
+	boot-anything-wifi start "$WORK" "$label"
+	FAILURE="$label could not be started. The log is in /run/home.log."
+	return 1
+}
+
+# Shows FAILURE with ways out; fails when the person goes back.
+way_out() {
+	local choice
+	choice=$(problem "$1" "${FAILURE:-Something went wrong.}")
+	FAILURE=""
+	handle_way_out "$choice"
+}
+
+main() {
+	local choice
+	mkdir -p "$RUN"
+	choose_service || return 0
+	until sign_in; do
+		way_out "Not signed in" || return 0
+	done
+	describe_account
+	until load_manifest; do
+		way_out "No systems found" || return 0
+	done
+	while true; do
+		systems_page
+		choice=$(show) || return 0
+		case "$choice" in
+		home) return 0 ;;
+		restart) reboot -f ;;
+		poweroff) poweroff -f ;;
+		*)
+			start_system "$choice" && continue
+			rm -rf "$WORK"
+			way_out "That did not work" || return 0
+			;;
+		esac
+	done
+}
+
+main

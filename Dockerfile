@@ -6,6 +6,9 @@ RUN apt-get update \
         openssl samba \
     && rm -rf /var/lib/apt/lists/*
 
+# The registry of MCP servers asks for this name.
+LABEL io.modelcontextprotocol.server.name="io.github.leopck/boot-anything"
+
 WORKDIR /app
 COPY LICENSE ./
 COPY bootanything ./bootanything

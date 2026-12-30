@@ -1,8 +1,9 @@
 # Look after many computers
 
-Three tools for a room full of PCs:
+Four tools for a room full of PCs:
 
 - **Hardware check.** Every time a PC opens the menu, the dashboard learns what is inside it and warns when something changed since the last start.
+- **PC report.** A one-page hardware report to print or share when you sell, buy or repair a PC.
 - **Wake and start once.** Turn a PC on from the dashboard, and choose what it starts the next time, once.
 - **Automatic installs.** Rules that install Ubuntu, Debian or Fedora on matching PCs without anybody at the keyboard.
 
@@ -41,6 +42,49 @@ It also notes added modules and disks, and BIOS updates.
 - Only the latest report of each PC is kept, in `data/hardware/`.
 
 The report travels over your network like all boot files, and contains serial numbers. Boot-Anything takes a report only from the PC whose network address it names.
+
+## PC report
+
+<img src="images/pc-report.png" width="620" alt="The hardware report of a PC with a failing disk, ready to print, shown with example data">
+
+**Save PC report** on a PC in the dashboard opens a one-page report of its latest hardware check. Use it as a listing when you sell a used PC, to check one you buy, or with an invoice after a repair.
+
+- **Print / Save as PDF** uses the browser's own printing. The page fits A4 and Letter, in black on white.
+- **Download JSON** saves the same report as data.
+
+The report shows the maker, model, mainboard, BIOS, processor and memory modules, and for each disk its size, kind, health, wear, spare blocks, hours on, errors and temperature. It also says when the PC sent the report, which Boot-Anything version made it, and plainly what it did not test: the memory, the disk surfaces, the battery, the screen, the keyboard and the ports.
+
+It keeps three things apart:
+
+- **Health now** is what each disk says about itself today: *failing*, *no problem reported*, *unknown* when the disk did not say, as with most USB disks, or *not asked* when the menu ran out of time.
+- **Errors so far** counts the damaged areas a disk found over its whole life. A few old ones are not a failure now.
+- **Unknown** stays unknown. A value the PC did not report is never shown as healthy.
+
+### What it leaves out
+
+The report is built only from the fields listed below, never by removing things from the full hardware check. Serial numbers are left out unless you tick **Include serial numbers**. Network addresses, the PC's UUID and the list of changes since the last start are always left out, because the changes can name serial numbers too. The page's address does not contain the network address either, so it does not show up in the footer that browsers print.
+
+You can add a memory test result, from MemTest86 for example, and your own notes. They are marked as entered by hand, and Boot-Anything does not keep them.
+
+It is a hardware report, not a certificate of condition or proof of ownership. If the report is more than 30 days old, it says so; start the PC from the network again for a new one. The page needs the setup link's sign-in like the dashboard.
+
+### JSON fields
+
+`format` is `boot-anything-pc-report` and `format_version` is `1`. A newer version may add fields; it changes the number only when a field changes its meaning. A value that the PC did not report is `null`.
+
+| Field | Meaning |
+|---|---|
+| `boot_anything_version` | The version that made the report |
+| `made_at`, `report_received_at` | When the report was made, and when the PC sent its hardware check, in ISO 8601 with the time zone |
+| `report_age_days` | Days between the two |
+| `includes_serial_numbers` | Whether the `serial_number` fields are in |
+| `is_complete` | `false` when the menu left records out or did not ask every disk |
+| `pc` | `maker`, `model`, `mainboard`, `bios_version`, `bios_date`, and `serial_number` if included |
+| `processors` | Each with `model`, `cores`, `threads` and `max_mhz` |
+| `memory` | `total_mb`, `empty_slots`, and `modules`, each with `slot`, `size_mb`, `kind` such as DDR4, `speed_mts`, `maker`, `part`, and `serial_number` if included |
+| `disks` | Each with `model`, `bus`, `size_bytes`, `kind` (`ssd` or `hdd`), `rpm`, `is_internal`, `health_now` (`failing`, `ok`, `unknown` or `not_asked`), `wear_pct` (the part of its rated life used, which can pass 100), `spare_pct`, `power_on_hours`, `media_errors` (over its whole life), `temperature_c`, and `serial_number` if included |
+| `not_tested` | Sentences about what the report cannot tell |
+| `entered_by_hand` | `memory_test` (`passed`, `failed` or `null`) and `notes`, which Boot-Anything did not check |
 
 ## Wake a PC
 
@@ -121,6 +165,7 @@ Automatic installs do not cover Windows. Its unattended setup needs an answer fi
 |---|---|
 | The `hardware` command in iPXE | [`ipxe/hardware.c`](../ipxe/hardware.c), with UEFI definitions in [`ipxe/hardware.h`](../ipxe/hardware.h) |
 | Reading, checking, keeping and comparing reports | [`bootanything/hardware.py`](../bootanything/hardware.py) |
+| The PC report, its page and its JSON | [`bootanything/pc_report.py`](../bootanything/pc_report.py), [`web/pc-report.css`](../bootanything/web/pc-report.css) |
 | Wake-on-LAN | [`bootanything/wake.py`](../bootanything/wake.py) |
 | Start once | [`bootanything/rules.py`](../bootanything/rules.py) |
 | Rules, answer files and the installer's check | [`bootanything/autoinstall.py`](../bootanything/autoinstall.py) |

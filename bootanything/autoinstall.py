@@ -211,6 +211,12 @@ class Match:
                   (self.model, system.model if system else ""), (self.serial, system.serial if system else ""))
         return all(fnmatch.fnmatchcase(value.lower(), pattern.lower()) for pattern, value in values)
 
+    def may_match(self, mac: str, report: Report | None) -> bool:
+        """Like matches(), but a computer without a report may be any maker, model and serial number."""
+        if report is None:
+            return fnmatch.fnmatchcase(mac, self.mac.lower())
+        return self.matches(mac, report)
+
 
 @dataclass(frozen=True)
 class Answers:
@@ -806,6 +812,19 @@ class AutoInstalls:
             self._set(mac, Record(rule.id, Progress.OFFERED, now, offers, disk.describe() if disk else ""))
         log.info("Offering the automatic install %s to %s", rule.name, mac)
         return Plan(rule, mac, disk)
+
+    def find_waiting_rule(self, mac: str, entry: Entry | None) -> Rule | None:
+        """The enabled rule that may install on this computer at one of its next starts, or None.
+
+        Unlike plan(), this changes nothing and errs on the side of a match: it takes the latest report however
+        old it is, because the menu gets a fresh one first, and without a report any maker or model may match.
+        """
+        report = entry.report if entry else None
+        with self._lock:
+            record = self._saved.records.get(mac)
+            if record and (record.progress is not Progress.OFFERED or record.offers >= MAX_OFFERS):
+                return None
+            return next((r for r in self._saved.rules if r.is_enabled and r.match.may_match(mac, report)), None)
 
     # What the installer asks
 

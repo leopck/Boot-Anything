@@ -1,9 +1,17 @@
-"""USB sticks, and files for a computer's own disk, that open Boot-Anything's menu without network boot.
+"""USB sticks, and files for a computer's own disk, that start Boot-Anything without network boot.
 
-A stick is a disk image with a GPT partition table and one FAT32 EFI system partition:
+A stick is a disk image with a GPT partition table and one FAT32 EFI system partition. There are two
+kinds. The small one opens the network boot menu:
 
     EFI/BOOT/BOOTX64.EFI     iPXE with its own network drivers (ipxe.efi from ipxe/build.sh)
     EFI/BOOT/autoexec.ipxe   finds the Boot-Anything server and opens its menu
+
+The other one starts Boot-Anything Linux, with the web browser, cloud sign-in and Wi-Fi:
+
+    EFI/BOOT/BOOTX64.EFI     boot-anything-linux.efi from linux/build.py
+    EFI/BOOT/wifi.img        drivers of Wi-Fi cards, and
+    EFI/BOOT/browser.img     the browser; the .efi file accepts only the images it was built with
+    EFI/BOOT/boot-anything-linux.txt   settings, which the person can edit
 
 UEFI firmware starts EFI/BOOT/BOOTX64.EFI from any removable disk, and iPXE runs the
 autoexec.ipxe that it finds next to itself. The same two files, copied into a folder on a
@@ -37,6 +45,9 @@ PARTITION_START = 2048
 """1 MiB, where every partitioning tool starts the first partition."""
 LOADER_PATH = "EFI/BOOT/BOOTX64.EFI"
 SCRIPT_PATH = "EFI/BOOT/autoexec.ipxe"
+LINUX_LOADER = "boot-anything-linux.efi"
+LINUX_IMAGES = ("wifi.img", "browser.img")
+LINUX_SETTINGS_PATH = "EFI/BOOT/boot-anything-linux.txt"
 VOLUME_LABEL = "BOOT-ANY"
 MENU_TIMEOUT_MS = 20_000
 """How long one address may take to send the menu, including a TLS handshake over the internet."""
@@ -164,6 +175,35 @@ def _one_line(text: str) -> str:
 def stick_files(loader: Content, script: str) -> dict[str, Content]:
     """The files of a stick, by path. `loader` is ipxe.efi, `script` from render_autoexec()."""
     return {LOADER_PATH: loader, SCRIPT_PATH: script.encode()}
+
+
+def render_linux_settings(server: str = "") -> str:
+    """The settings file of a Linux stick. `server` is an address such as 192.168.1.20:8080."""
+    return "\n".join([
+        "# Settings of this Boot-Anything stick. Remove the # in front of a line to use it.",
+        "# Anyone who has the stick can read this file.",
+        "",
+        "# What starts by itself: browser, cloud or menu",
+        "# start = browser",
+        "# page = https://example.org/",
+        "",
+        "# Wi-Fi to join without asking",
+        "# network = Name of the network",
+        "# password = its password",
+        "",
+        "# The Boot-Anything server, as its website shows it",
+        f"server = {server}" if server else "# server = 192.168.1.20:8080",
+    ]) + "\n"
+
+
+def linux_stick_files(folder: Path, settings: str, loader: Path | None = None) -> dict[str, Content]:
+    """The files of a stick with Boot-Anything Linux from `folder`. `loader` replaces its .efi file, for a signed copy."""
+    needed = [folder / name for name in (LINUX_LOADER, *LINUX_IMAGES)]
+    if missing := [path.name for path in needed if not path.is_file()]:
+        raise MediaError(f"The stick cannot be made without {' and '.join(missing)}. "
+                         "Add the web browser under Settings, and wait until it is downloaded.")
+    images: dict[str, Content] = {f"EFI/BOOT/{name}": folder / name for name in LINUX_IMAGES}
+    return {LOADER_PATH: loader or folder / LINUX_LOADER, LINUX_SETTINGS_PATH: settings.encode(), **images}
 
 
 # GPT

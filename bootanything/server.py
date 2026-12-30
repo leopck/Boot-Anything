@@ -2,6 +2,7 @@
 
     /            the website; everything it does needs the key from the setup link
     /api/...     what the website calls
+    /report/...  a PC's hardware report to print or share, from pc_report.py
     /boot/...    read-only files for booting computers, which cannot sign in
     /remote/...  the same for computers elsewhere, behind a link from remote.py; the only part that a
                  proxy may bring in from the internet
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import media, remote
+from . import cloud, mcp, media, pc_report, remote
 from .app import BOOT_FILES, BootAnything
 from .catalog import BY_ID, Kind
 from .downloads import WINDOWS
@@ -48,6 +49,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, bootanything: BootAnything) -> None:
         super().__init__(("", bootanything.port), Handler)
+        bootanything.port = self.server_port
         self.bootanything = bootanything
 
 
@@ -109,7 +111,16 @@ class Handler(BaseHTTPRequestHandler):
         except remote.RemoteError as error:
             return self._send_json({"field": "remote", "error": str(error)}, HTTPStatus.BAD_REQUEST)
         files = media.stick_files(BOOT_FILES / "ipxe.efi", media.render_autoexec(servers, name))
-        file_name = f"boot-anything-{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}.img"
+        self._send_image(files, f"boot-anything-{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}.img")
+
+    def _send_linux_stick(self) -> None:
+        try:
+            files = self.bootanything.linux_stick()
+        except media.MediaError as error:
+            return self._send_json({"field": "stick", "error": str(error)}, HTTPStatus.BAD_REQUEST)
+        self._send_image(files, "boot-anything-stick.img")
+
+    def _send_image(self, files: dict[str, media.Content], file_name: str) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(media.image_size(files)))
@@ -158,9 +169,13 @@ class Handler(BaseHTTPRequestHandler):
             # A proxy that forwards more than /remote/ would put the boot files on the internet.
             return self._send_error(HTTPStatus.FORBIDDEN)
         if path.startswith("/boot/"):
+            if not self.bootanything.serves_boot_file(self.connection.getsockname()[0], path):
+                return self._send_error(HTTPStatus.NOT_FOUND)
             return self._get_boot_file(path, parse_qs(url.query))
         if path == "/health":
             return self._send_text("ok\n")
+        if path == mcp.PATH:
+            return self._send(b"Use POST.\n", "text/plain; charset=utf-8", HTTPStatus.METHOD_NOT_ALLOWED, Allow="POST")
         if path == "/":
             key = parse_qs(url.query).get("key", [""])[0]
             if key and self._is_key(key):
@@ -177,6 +192,13 @@ class Handler(BaseHTTPRequestHandler):
             if not self._is_signed_in():
                 return self._send_error(HTTPStatus.UNAUTHORIZED)
             return self._send_stick(stick[1])
+        if path == "/api/linux-stick.img":
+            return self._send_linux_stick() if self._is_signed_in() else self._send_error(HTTPStatus.UNAUTHORIZED)
+        if path == "/report" or path.startswith("/report/"):
+            if not self._is_signed_in():
+                return self._send_error(HTTPStatus.UNAUTHORIZED)
+            answer = pc_report.answer(self.bootanything.hardware, self.bootanything.key, path, parse_qs(url.query))
+            return self._send(answer.body, answer.content_type, answer.status, **answer.headers)
         self._send_file(WEB_FILES, path.lstrip("/"))
 
     def _get_boot_file(self, path: str, query: dict[str, list[str]],
@@ -189,16 +211,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(BOOT_FILES, "menu.png")
         if picture := re.fullmatch(r"/boot/pictures/([a-z0-9-]+\.png)", path):
             return self._send_file(BOOT_FILES / "pictures", picture[1])
-        if remote_request and path == "/boot/ipxe.efi":
+        if path == "/boot/ipxe.efi":
             return self._send_file(BOOT_FILES, "ipxe.efi")
-        if remote_request and path == "/boot/autoexec.ipxe":
-            return self._send_text(self.bootanything.remote.render_autoexec(remote_request.link))
+        if path == "/boot/autoexec.ipxe":
+            return self._send_text(self.bootanything.remote.render_autoexec(remote_request.link)
+                                   if remote_request else self.bootanything.local_autoexec())
         if not remote_request and path.startswith("/boot/signed/"):
             return self._send_file(self.bootanything.signed_boot.folder, path.removeprefix("/boot/signed/"))
         if not remote_request and path == "/boot/wifi.json":
             return self._send_text(self.bootanything.wifi_menu())
-        if not remote_request and path == "/boot/boot-anything-wifi.efi":
-            return self._send_file(self.bootanything.signed_boot.wifi_file.parent, self.bootanything.signed_boot.wifi_file.name)
         match = FROM_COMPUTER.fullmatch(path)
         if not match:
             return self._send_error(HTTPStatus.NOT_FOUND)
@@ -262,11 +283,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_error(HTTPStatus.BAD_REQUEST)
         self._send_text("ok\n")
 
+    def _post_mcp(self) -> None:
+        """A message from an AI assistant, which has its own token; mcp.py checks it."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY_BYTES:
+            return self._send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        reply = mcp.answer(self.bootanything, self.headers, self.client_address[0], self.rfile.read(length))
+        self._send(reply.body, "application/json", reply.status, **reply.headers)
+
     def do_POST(self) -> None:
         if remote.is_forwarded(self.headers):
             return self._send_error(HTTPStatus.FORBIDDEN)
-        computer = FROM_COMPUTER.fullmatch(urlsplit(self.path).path)
+        path = urlsplit(self.path).path
+        if path == mcp.PATH:
+            return self._post_mcp()
+        computer = FROM_COMPUTER.fullmatch(path)
         if computer and computer[2] == "hardware":
+            if not self.bootanything.serves_boot_file(self.connection.getsockname()[0], path):
+                return self._send_error(HTTPStatus.NOT_FOUND)
             return self._post_hardware(computer[1].replace("-", ":"))
         if not self._is_signed_in() or not self._is_same_site():
             return self._send_error(HTTPStatus.UNAUTHORIZED)
@@ -275,13 +309,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         try:
             values = json.loads(self.rfile.read(length) or "{}")
-            self._act(urlsplit(self.path).path, values)
+            self._act(path, values)
         except SettingsError as error:
             self._send_json({"field": error.field, "error": str(error)}, HTTPStatus.BAD_REQUEST)
         except remote.RemoteError as error:
             self._send_json({"field": "remote", "error": str(error)}, HTTPStatus.BAD_REQUEST)
+        except cloud.CloudError as error:
+            self._send_json({"field": "cloud", "error": str(error)}, HTTPStatus.BAD_REQUEST)
         except json.JSONDecodeError:
             self._send_error(HTTPStatus.BAD_REQUEST)
+
+    def _act_cloud(self, action: str, values: dict[str, Any]) -> bool:
+        """What the card 'Your cloud' asks for. False for an action that does not exist."""
+        folder = self.bootanything.cloud
+        actions = {
+            "sign-in": lambda: folder.sign_in(str(values.get("service") or "")),
+            "cancel-sign-in": folder.cancel_sign_in,
+            "sign-out": folder.sign_out,
+            "systems": lambda: self.bootanything.choose_cloud_systems(values),
+            "upload": folder.upload_again,
+        }
+        if action not in actions:
+            return False
+        actions[action]()
+        return True
 
     def _act(self, path: str, values: dict[str, Any]) -> None:
         library = self.bootanything.library
@@ -319,6 +370,15 @@ class Handler(BaseHTTPRequestHandler):
             self.bootanything.accept_network()
         elif path == "/api/pause":
             self.bootanything.pause(bool(values.get("paused")))
+        elif path == "/api/ai/switches":
+            self.bootanything.ai.switch(bool(values.get("is_on")), bool(values.get("may_act")))
+        elif path == "/api/ai/token":
+            return self._send_json({"token": self.bootanything.ai.create_token()})
+        elif path == "/api/ai/token/remove":
+            self.bootanything.ai.remove_token()
+        elif path.startswith("/api/cloud/"):
+            if not self._act_cloud(path.removeprefix("/api/cloud/"), values):
+                return self._send_error(HTTPStatus.NOT_FOUND)
         elif match and match[1] in BY_ID and BY_ID[match[1]].is_downloaded and match.groups() != (WINDOWS, "download"):
             actions[match[2]](match[1])
         else:

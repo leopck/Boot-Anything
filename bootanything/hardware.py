@@ -556,6 +556,11 @@ class HardwareStore:
         entry = self.get(mac)
         return describe(entry) if entry else None
 
+    def macs(self) -> tuple[str, ...]:
+        """The network addresses of the computers with a stored report."""
+        names = (path.stem.replace("-", ":") for path in self._folder.glob("*.json"))
+        return tuple(sorted(name for name in names if MAC.fullmatch(name)))
+
 
 def describe(entry: Entry) -> dict[str, Any]:
     """A report as JSON for the website, with sizes already written out."""

@@ -1,6 +1,8 @@
 // The setup wizard and the dashboard. Everything on screen comes from /api/state.
 
-import { computerExtras, installsSection, internetSection, secureBootSection, stickHelp, wifiHelp } from "./fleet.js";
+import { aiSection } from "./ai.js";
+import { cloudSection } from "./cloud.js";
+import { computerExtras, installsSection, internetSection, secureBootSection, stickHelp } from "./fleet.js";
 import { ago, details, h, icon, openDetails, plural, size } from "./ui.js";
 
 const REFRESH_MS = 2000;
@@ -79,6 +81,7 @@ function startWizard(atStep = 0) {
     ? { ...structuredClone(saved), ssh_keys: saved.ssh_keys.join("\n") }
     : {
       interface: state.interfaces[0]?.name ?? "",
+      boot_method: "pxe",
       systems: state.systems.filter((system) => system.recommended).map((system) => system.id),
       password: newPassword(), show_password: true, ssh_keys: "", autostart: null, autostart_s: 15, custom: [], secure_boot: false,
     };
@@ -150,17 +153,39 @@ async function save() {
     showDashboard();
     window.scrollTo(0, 0);
   } catch (error) {
-    const steps = { interface: 0, systems: 1, custom: 1, password: 2, ssh_keys: 2, autostart: 2, autostart_s: 2 };
+    const steps = { interface: 0, boot_method: 0, systems: 1, custom: 1, password: 2, ssh_keys: 2, autostart: 2, autostart_s: 2 };
     showStep(steps[error.field] ?? step, error.message);
   }
 }
 
 // Step 1: network
 
+const BOOT_METHODS = {
+  pxe: "Answer PCs by itself",
+  http: "PCs open a web address",
+};
+
+function bootChoice(method, text) {
+  return h("label", { class: "choice" },
+    h("input", {
+      type: "radio", name: "boot-method", value: method, checked: draft.boot_method === method,
+      onchange: () => {
+        draft.boot_method = method;
+        if (method === "http") draft.secure_boot = false;
+      },
+    }),
+    h("span", { class: "grow" }, h("strong", {}, BOOT_METHODS[method]), h("span", { class: "muted" }, text)));
+}
+
 function networkStep() {
   return h("div", {},
     h("p", { class: "lead" }, "Boot-Anything works next to your router. The router keeps giving out addresses, and nothing on it has to change."),
     h("div", { id: "networks", class: "choices" }, networkChoices()),
+    h("fieldset", {},
+      h("legend", {}, "How should PCs find Boot-Anything?"),
+      h("div", { class: "choices" },
+        bootChoice("pxe", "Choose network boot (PXE) on the PC. This server needs dnsmasq and administrator rights."),
+        bootChoice("http", "Use HTTP Boot in the PC’s firmware or start from a stick. No dnsmasq or administrator rights. Secure Boot must be off."))),
   );
 }
 
@@ -308,7 +333,7 @@ function preferencesStep() {
       })),
       h("p", { class: "hint" }, "Add one to control the computer from your own. SSH accepts only keys, never the password."),
     ),
-    h("fieldset", {},
+    draft.boot_method === "pxe" && h("fieldset", {},
       h("legend", {}, "Secure Boot"),
       h("label", { class: "check" }, h("input", {
         type: "checkbox", id: "secure-boot", checked: draft.secure_boot,
@@ -351,6 +376,7 @@ function reviewStep() {
     preview(chosen),
     h("dl", {},
       row("Network", network ? `${network.label}, ${network.address}` : "Not connected", 0),
+      row("Start", BOOT_METHODS[draft.boot_method], 0),
       row("Download", needed.length
         ? `${plural(needed.length, "system")}, ${size(needed.reduce((sum, system) => sum + system.size_mb * 1e6, 0))}` : "Nothing", 1),
       row("Menu", draft.autostart ? `${autostart} after ${draft.autostart_s} seconds` : "Waits for a choice", 2)),
@@ -411,12 +437,14 @@ function showDashboard() {
   page.replaceChildren(
     statusBanner(),
     h("div", { class: "columns" },
-      h("div", {}, computersSection(), desktopsSection(), systemsSection()),
-      h("aside", {}, instructions(), stickHelp(), wifiHelp(dashboard()))),
+      h("div", {}, computersSection(), desktopsSection(), systemsSection(), cloudSection(dashboard())),
+      h("aside", {}, instructions(), state.service.url && stickHelp(dashboard()))),
     installsSection(dashboard()),
     ...(state.settings.secure_boot ? [secureBootSection(dashboard())] : []),
     internetSection(dashboard()),
-    details("log", "Network log", h("pre", { class: "log" }, state.log.join("\n") || "Nothing yet.")),
+    aiSection(dashboard()),
+    ...(state.settings.boot_method === "pxe"
+      ? [details("log", "Network log", h("pre", { class: "log" }, state.log.join("\n") || "Nothing yet."))] : []),
   );
   if (focused) document.getElementById(focused)?.focus();
 }
@@ -435,10 +463,13 @@ function statusBanner() {
     h("h1", {}, title),
     h("p", {}, state.service.problem || text || (busy.length
       ? `${plural(busy.length, "system")} still downloading. Each one joins the menu when it is done.`
+      : state.settings.boot_method === "http" ? "Start a PC from this address or a USB stick."
       : "Connect a computer with a network cable and start it from the network.")),
     state.service.state === "wrong_network" && h("button", { class: "primary", id: "accept", onclick: () => act("/api/network/accept") }, "Use this network"),
     state.service.state === "problem" && h("button", { id: "retry", onclick: () => act("/api/pause", { paused: false }) }, "Try again"),
-    running && h("p", { class: "muted" }, `Serving on ${new URL(state.service.url).host}`),
+    running && (state.settings.boot_method === "http"
+      ? h("p", {}, h("strong", {}, `${state.service.url}/ipxe.efi`))
+      : h("p", { class: "muted" }, `Serving on ${new URL(state.service.url).host}`)),
   );
 }
 
@@ -692,6 +723,16 @@ function systemRow(system, inMenu) {
 }
 
 function instructions() {
+  if (state.settings.boot_method === "http") {
+    if (state.service.state !== "running") return null;
+    return h("section", { class: "guide" }, h("h2", {}, "Start from a web address"),
+      h("ol", {},
+        h("li", {}, "Connect a network cable and turn off Secure Boot."),
+        h("li", {}, "In the PC’s firmware, look for ", h("strong", {}, "HTTP Boot"), ". Enter the address above as the ", h("strong", {}, "URI"), "."),
+        h("li", {}, "Choose HTTP Boot (IPv4) in the boot menu.")),
+      h("p", { class: "hint" }, "Only some PCs let you enter a URI. If yours does not, try a stick."),
+      h("p", { class: "hint" }, "On a router that supports it, send the same address in DHCP option 67 only to PCs with vendor class HTTPClient."));
+  }
   return h("section", { class: "guide" }, h("h2", {}, "Start a computer"),
     h("ol", {},
       h("li", {}, h("strong", {}, "Connect a network cable"), " to the same router."),

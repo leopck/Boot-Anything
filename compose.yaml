@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     # Computers find Boot-Anything with broadcasts, which only reach the host's own network.
     network_mode: host
+    # Not needed if PCs open a web address; you can remove these two lines then.
     cap_add:
       - NET_ADMIN # dnsmasq needs it to answer computers that have no address yet
     volumes:

@@ -177,6 +177,26 @@ class ImageTest(unittest.TestCase):
             self.assertEqual(reader.read("EFI/BOOT/empty.txt"), b"")
             self.assertTrue(reader.read("EFI/BOOT/browser.img") == browser.read_bytes())
 
+    def test_a_linux_stick_holds_the_images_next_to_the_loader_and_knows_its_server(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for file in (media.LINUX_LOADER, *media.LINUX_IMAGES):
+                (folder / file).write_bytes(file.encode() * 500)
+            files = media.linux_stick_files(folder, media.render_linux_settings("192.168.1.20:8080"))
+            reader = Fat32Reader(partition_of(make_image(files)))
+            self.assertEqual(reader.read("EFI/BOOT/BOOTX64.EFI"), b"boot-anything-linux.efi" * 500)
+            self.assertEqual(reader.read("EFI/BOOT/browser.img"), b"browser.img" * 500)
+            settings = reader.read("EFI/BOOT/boot-anything-linux.txt").decode().splitlines()
+            self.assertEqual([line for line in settings if line and not line.startswith("#")],
+                             ["server = 192.168.1.20:8080"])
+
+    def test_a_linux_stick_without_the_browser_image_says_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as name:
+            for file in (media.LINUX_LOADER, "wifi.img"):
+                Path(name, file).write_bytes(b"x")
+            with self.assertRaisesRegex(media.MediaError, "without browser.img"):
+                media.linux_stick_files(Path(name), "")
+
     def test_a_file_that_fat32_cannot_store_is_refused_by_name(self):
         with tempfile.TemporaryDirectory() as folder:
             huge = Path(folder) / "huge.img"
