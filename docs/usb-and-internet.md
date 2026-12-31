@@ -12,7 +12,7 @@ All three need a UEFI PC with Secure Boot turned off, and a network cable. PCs c
 
 Choose **PCs open a web address** in the first setup step if you cannot run dnsmasq, already have a boot server, or just want to use sticks. The router still gives PCs their addresses. Boot-Anything needs no administrator password and opens no DHCP or TFTP ports. Use this only on a trusted network: HTTP does not protect the files from changes on the way.
 
-Run `./start.sh` without installing dnsmasq. With Docker on Linux, remove `cap_add:` and the `- NET_ADMIN` line under it from `compose.yaml`, then run `docker compose up -d --build`. Keep `network_mode: host` so Boot-Anything sees the server's address. Restore the two lines before switching back to **Answer PCs by itself**.
+Run `./start.sh` without installing dnsmasq. With Docker Compose, you can remove `NET_BIND_SERVICE`, `NET_ADMIN`, `NET_RAW`, `CHOWN` and `KILL` from `cap_add` in `compose.yaml`, then run `docker compose up -d`. Restore them before switching back to **Answer PCs by itself**.
 
 1. Connect the PC by cable. Turn off Secure Boot. If Windows uses BitLocker, have the recovery key ready before changing this.
 2. In the PC's firmware setup, look for **HTTP Boot** and a field called **URI**. Type the complete address from the dashboard, for example `http://192.168.1.20:8080/boot/ipxe.efi`. Save it and choose **HTTP Boot (IPv4)** in the boot menu.

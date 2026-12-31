@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck start.sh ipxe/build.sh apps/build.sh tests/boot.sh linux/rootfs/init linux/rootfs/bin/*
-      - run: for file in bootanything/web/*.js; do cp "$file" "$RUNNER_TEMP/check.mjs"; node --check "$RUNNER_TEMP/check.mjs"; done
+      - run: shellcheck install.sh start.sh ipxe/build.sh apps/build.sh tests/boot.sh tests/docker.sh tests/install.sh linux/rootfs/init linux/rootfs/bin/*
+      - run: for file in bootanything/web/*.js demo/site/*.js; do cp "$file" "$RUNNER_TEMP/check.mjs"; node --check "$RUNNER_TEMP/check.mjs"; done
 
   boot:
     name: Start a virtual PC
@@ -47,12 +47,28 @@ jobs:
       - if: failure()
         run: sudo tail -n 60 /tmp/boot-anything-boot*/*.log
 
+  install:
+    name: Install with one command
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir release
+          git ls-files -z LICENSE start.sh bootanything | tar -czf release/boot-anything.tar.gz --null -T -
+          cp install.sh release/
+          (cd release && sha256sum install.sh boot-anything.tar.gz > SHA256SUMS)
+          bash tests/install.sh release
+      - run: docker build -t ghcr.io/leopck/boot-anything .
+      - run: sudo apt-get update && sudo apt-get install -y smbclient
+      - run: sudo bash tests/docker.sh
+
   tools:
     name: Tests that need a compiler
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y openssl python3-pil
+      - run: sudo apt-get update && sudo apt-get install -y libarchive-tools openssl python3-pil
       - run: python3 -W error -m unittest discover tests
       - run: apps/build.sh
 

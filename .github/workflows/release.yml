@@ -1,7 +1,6 @@
 name: Release
 
-# When a version is tagged, publishes ghcr.io/leopck/boot-anything for Intel, AMD and Arm servers, and
-# attaches the Linux for sticks to the release. Started by hand, it builds both and publishes nothing.
+# Tags publish the server image, Mac/Linux installer and stick files. Manual runs only build and test.
 on:
   workflow_dispatch:
   push:
@@ -13,6 +12,7 @@ permissions:
 
 jobs:
   linux:
+    needs: server
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -30,26 +30,53 @@ jobs:
           /usr/bin/python3 linux/build.py --images linux/out/browser.img
           /usr/bin/python3 linux/stick.py
       - run: /usr/bin/python3 tests/start_linux_file.py linux/out/boot-anything-linux.efi
+      - uses: actions/download-artifact@v4
+        with:
+          name: server
+          path: linux/out
       - working-directory: linux/out
         run: |
-          sha256sum boot-anything-linux.efi wifi.img browser.img boot-anything-stick.img > SHA256SUMS
+          sha256sum boot-anything-linux.efi wifi.img browser.img boot-anything-stick.img install.sh boot-anything.tar.gz > SHA256SUMS
           cat SHA256SUMS; ls -l
-      - if: github.ref_type == 'tag'
+      - if: github.event_name == 'push'
         run: gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
-      - if: github.ref_type == 'tag'
+      - if: github.event_name == 'push'
         working-directory: linux/out
-        run: gh release upload "$GITHUB_REF_NAME" boot-anything-linux.efi wifi.img browser.img boot-anything-stick.img SHA256SUMS --clobber
+        run: gh release upload "$GITHUB_REF_NAME" boot-anything-linux.efi wifi.img browser.img boot-anything-stick.img install.sh boot-anything.tar.gz SHA256SUMS --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 
-  image:
+  server:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Package the server and try installing it twice
+        run: |
+          mkdir release
+          git ls-files -z LICENSE start.sh bootanything | tar -czf release/boot-anything.tar.gz --null -T -
+          cp install.sh release/
+          (cd release && sha256sum install.sh boot-anything.tar.gz > SHA256SUMS)
+          bash tests/install.sh release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: |
+            release/install.sh
+            release/boot-anything.tar.gz
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ghcr.io/leopck/boot-anything:latest
+      - name: Test network boot and Windows file sharing on a dummy interface
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y smbclient
+          sudo bash tests/docker.sh
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -66,6 +93,6 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.ref_type == 'tag' }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

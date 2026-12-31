@@ -12,7 +12,9 @@ LABEL io.modelcontextprotocol.server.name="io.github.leopck/boot-anything"
 WORKDIR /app
 COPY LICENSE ./
 COPY bootanything ./bootanything
-RUN python -m compileall -q bootanything
+# Check imports on each target architecture. dnsmasq and Samba traverse /data as nobody.
+RUN python -m compileall -q bootanything && python -m bootanything --version \
+    && install -d -m 0755 /data
 
 ENV BOOT_ANYTHING_CONTAINER=1 \
     BOOT_ANYTHING_DATA=/data \
