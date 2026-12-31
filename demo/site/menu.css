@@ -1,0 +1,145 @@
+/* The boot menu page. Sizes are the #defines of ipxe/menu_gui.c and the fonts and colours of
+   ipxe/assets.py, which menu.js sets as custom properties from menu.json. */
+
+.stage { position: relative; width: 100%; overflow: hidden; }
+.turn-hint { display: none; }
+@media (max-width: 600px) and (orientation: portrait) { .turn-hint { display: block; } }
+
+.screen {
+  position: absolute; left: 0; top: 0;
+  width: var(--screen-width); height: var(--screen-height);
+  overflow: hidden; transform-origin: 0 0;
+  border-radius: 14px; box-shadow: 0 0 0 1px var(--menu-line);
+  background: var(--menu-background); color: var(--menu-text);
+  font-family: Figtree, system-ui, sans-serif;
+}
+.screen:focus { outline: none; }
+.screen button {
+  min-height: 0; padding: 0; border: 0; border-radius: 0;
+  background: none; color: inherit; font: inherit; text-align: left;
+}
+.screen button:hover { background: none; }
+.screen .icon { flex: none; background: var(--icon-colour, var(--menu-muted)); }
+.screen .icon.small { width: 24px; height: 24px; }
+.screen .icon.hero { width: 72px; height: 72px; }
+
+/* Sections, or the title of a page without them */
+
+.menu-tabs {
+  position: absolute; left: var(--left); top: var(--TAB_TOP);
+  display: flex; height: var(--TAB_HEIGHT); padding: var(--TAB_INSET);
+  border-radius: calc(var(--TAB_HEIGHT) / 2); background: var(--menu-panel);
+}
+.screen .menu-tab {
+  height: 100%; padding: 0 var(--TAB_PADDING); border-radius: calc(var(--TAB_HEIGHT) / 2);
+  color: var(--menu-muted); font-size: var(--item-size); font-weight: var(--item-weight); white-space: nowrap;
+}
+.screen .menu-tab:hover { color: var(--menu-text); }
+.screen .menu-tab.menu-on { background: var(--menu-accent); color: var(--menu-background); }
+.menu-page-title {
+  position: absolute; left: calc(var(--left) + var(--TITLE_INDENT)); top: calc(var(--TITLE_BASELINE) - var(--title-size));
+  margin: 0; font-size: var(--title-size); font-weight: var(--title-weight); line-height: 1;
+}
+
+/* The list of choices */
+
+.menu-list {
+  position: absolute; left: var(--left); top: var(--LIST_TOP);
+  width: var(--list-width); height: var(--content-height);
+  overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--menu-control) transparent;
+}
+.menu-row { display: flex; align-items: center; width: 100%; }
+.screen .menu-row.menu-choice {
+  height: var(--ROW_HEIGHT); padding: 0 var(--ROW_PADDING); gap: var(--ROW_GAP);
+  border-radius: var(--ROW_RADIUS); cursor: pointer;
+  font-size: var(--item-size); font-weight: var(--item-weight);
+}
+.screen .menu-row.menu-choice.menu-on { background: var(--menu-selected); }
+.menu-row .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-keycap {
+  display: grid; place-items: center; flex: none;
+  width: var(--KEYCAP_SIZE); height: var(--KEYCAP_SIZE); border-radius: var(--KEYCAP_RADIUS);
+  background: var(--menu-panel); color: var(--menu-muted);
+  font-size: var(--small-size); font-weight: var(--small-weight);
+}
+.menu-row.menu-on .menu-keycap { background: var(--menu-line); color: var(--menu-text); }
+.menu-row.menu-value { height: var(--VALUE_HEIGHT); padding-left: var(--ROW_PADDING); font-size: var(--body-size); font-weight: var(--body-weight); }
+.menu-row.menu-value .menu-name { flex: none; width: calc(var(--VALUE_X) - var(--ROW_PADDING)); color: var(--menu-muted); }
+.menu-row.menu-space { height: var(--SPACE_HEIGHT); }
+
+/* The panel about the chosen one */
+
+.menu-panel {
+  position: absolute; left: var(--panel-x); top: var(--LIST_TOP);
+  display: flex; flex-direction: column;
+  width: var(--panel-width); height: var(--content-height); overflow: hidden;
+  border-radius: var(--PANEL_RADIUS); background: var(--menu-panel);
+}
+.menu-panel.menu-empty { background: none; }
+.menu-cover {
+  display: grid; place-items: center; flex: none;
+  background: linear-gradient(color-mix(in srgb, var(--tint) 18%, var(--menu-panel)), color-mix(in srgb, var(--tint) 8.6%, var(--menu-panel)));
+}
+.menu-cover.menu-picture { background-position: center; background-size: cover; }
+.menu-panel-text { flex: 1 1 auto; min-height: 0; padding: var(--PANEL_PADDING); padding-bottom: 0; overflow: hidden; }
+.menu-cover + .menu-panel-text { padding-top: calc(var(--TITLE_GAP) - var(--heading-size)); }
+.menu-panel .menu-title {
+  display: flex; align-items: center; gap: 12px; margin: 0;
+  font-size: var(--heading-size); font-weight: var(--heading-weight); line-height: 1.2;
+}
+.menu-panel .menu-description {
+  margin: calc(var(--DESCRIPTION_GAP) - var(--body-size)) 0 0; max-width: none;
+  color: var(--menu-muted); font-size: var(--body-size); font-weight: var(--body-weight); line-height: var(--LINE_HEIGHT);
+}
+.menu-facts {
+  display: grid; grid-template-columns: var(--FACT_X) 1fr; flex: none;
+  margin: var(--FACT_RULE_GAP) var(--PANEL_PADDING) var(--PANEL_PADDING); padding-top: var(--FACT_RULE_GAP);
+  border-top: 1px solid var(--menu-line);
+  font-size: var(--body-size); font-weight: var(--body-weight); line-height: var(--FACT_HEIGHT);
+}
+.menu-facts dt { color: var(--menu-muted); }
+.menu-facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-facts dt.menu-heading { grid-column: 1 / -1; line-height: var(--FACT_HEADING_HEIGHT); font-size: var(--small-size); text-transform: uppercase; }
+
+/* The status line and the keys */
+
+.menu-footer {
+  position: absolute; left: var(--left); top: calc(var(--footer-baseline) - var(--small-size));
+  display: flex; align-items: center; justify-content: space-between;
+  width: var(--content-width); font-size: var(--small-size); font-weight: var(--small-weight); line-height: 1.4;
+}
+.menu-status { display: flex; align-items: center; padding-left: var(--TITLE_INDENT); color: var(--menu-muted); }
+.menu-status .menu-first { color: var(--menu-text); }
+.menu-status .menu-dot {
+  width: var(--STATUS_DOT); height: var(--STATUS_DOT); margin: 0 calc(var(--FOOTER_GAP) / 2 - var(--STATUS_DOT) / 2);
+  border-radius: 50%; background: var(--menu-control);
+}
+.menu-hints { display: flex; align-items: center; gap: var(--FOOTER_GAP); color: var(--menu-muted); }
+.menu-hint { display: flex; align-items: center; gap: var(--KEY_GAP); }
+.menu-hint b { color: var(--menu-text); font-weight: inherit; }
+
+/* What follows a choice: loading, or a game */
+
+.menu-text-page {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+  height: 100%; padding: 0 160px; text-align: center; cursor: pointer;
+}
+.menu-text-page h1 { margin: 0; font-size: var(--heading-size); font-weight: var(--heading-weight); }
+.menu-text-page .menu-message { max-width: 640px; margin: 0; font-size: var(--body-size); color: var(--menu-text); }
+.menu-text-page .menu-back { margin: 0; color: var(--menu-muted); font-size: var(--small-size); }
+.menu-progress { width: 480px; height: 6px; border-radius: 3px; background: var(--menu-line); overflow: hidden; }
+.menu-progress i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--menu-accent); }
+
+.menu-game-page { position: relative; height: 100%; background: #000; }
+.menu-game { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.screen .menu-leave {
+  position: absolute; right: 24px; top: 20px; padding: 10px 20px; border-radius: 12px;
+  background: rgb(14 18 20 / 75%); color: var(--menu-text); font-size: var(--small-size);
+}
+.menu-touch-keys { position: absolute; left: 0; right: 0; bottom: 24px; display: none; justify-content: center; gap: 24px; }
+.screen .menu-touch-keys button {
+  min-width: 150px; height: 120px; padding: 0 24px; border-radius: 24px;
+  background: rgb(236 233 226 / 18%); color: var(--menu-text); font-size: 44px; text-align: center;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+@media (pointer: coarse) { .menu-touch-keys { display: flex; } }

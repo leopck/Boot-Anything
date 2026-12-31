@@ -68,8 +68,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libarchive-tools openssl python3-pil
+      - run: sudo apt-get update && sudo apt-get install -y binaryen clang libarchive-tools lld openssl python3-pil
       - run: python3 -W error -m unittest discover tests
+      - run: python3 demo/build.py "$RUNNER_TEMP/site"
       - run: apps/build.sh
 
   ipxe:

@@ -5,6 +5,7 @@
 What it does:
 
 - Starts UEFI and BIOS PCs from the network next to an existing router, without changing the router. PCs without network boot can start from a small USB stick or a typed web address, and PCs elsewhere over the internet with a private link.
+- Starts ISO files that somebody drops on the dashboard, without writing them to a stick or unpacking them: Ubuntu, Debian, Fedora, Arch, openSUSE, Proxmox and systems built like them, and small tools as a network drive.
 - Makes a USB stick that opens a current Firefox on a PC without starting its own system, joins Wi-Fi, and loads Linux from the server or from the person's own OneDrive or Google Drive. The cloud part waits for the project's registration at both services.
 - Shows each PC on a dashboard as it starts, with hints when it gets stuck, a hardware report with disk health, wake-on-LAN, one-time starts, and automatic installs of Ubuntu, Debian or Fedora by rules that are off until turned on.
 - Lets AI assistants read the PCs, their hardware and start progress over the Model Context Protocol at `/mcp`, and, with a second switch, wake PCs and start harmless systems once. Off by default, with its own token.
@@ -20,6 +21,9 @@ What it does not do:
 ## Guides
 
 - [README](https://raw.githubusercontent.com/leopck/Boot-Anything/main/README.md): what it does, quick start, security, questions
+- [Install](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/install.md): one command for Docker, and one for a Mac or Linux without Docker
+- [ISO files](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/iso.md): start any ISO file, and which ones have been tried
+- [Online demo](https://leopck.github.io/Boot-Anything/): the dashboard and the menu with invented PCs
 - [Windows 11](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/windows.md): install Windows 11 from the network
 - [Desktops](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/desktops.md): one Windows on the server that many PCs run, fresh at every start
 - [Many computers](https://raw.githubusercontent.com/leopck/Boot-Anything/main/docs/fleet.md): hardware reports, wake-on-LAN, one-time starts, automatic installs

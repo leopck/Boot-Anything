@@ -2,11 +2,11 @@
 
 # Boot-Anything
 
-**Boot any PC: from your network, from one USB stick, or from your own cloud.<br>Linux, diskless Windows 11, a web browser, repair tools, even games.**
+**One USB stick turns any PC into a web browser in seconds.<br>Or start a whole room from your network: any ISO file, diskless Windows 11, repair tools, even games.**
 
 [![Test](https://github.com/leopck/Boot-Anything/actions/workflows/test.yml/badge.svg)](https://github.com/leopck/Boot-Anything/actions/workflows/test.yml) ![Python 3.9 to 3.14, no packages needed](https://img.shields.io/badge/Python-3.9%20to%203.14-f4a259) ![Server: Linux or macOS](https://img.shields.io/badge/Server-Linux%20or%20macOS-f4a259) [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-f4a259)](LICENSE)
 
-[Quick start](#quick-start) · [The stick](#one-stick-for-every-pc) · [What it can do](#what-it-can-do) · [How it works](#how-it-works) · [Guides](#guides) · [Questions](#questions)
+[**Try the demo**](https://leopck.github.io/Boot-Anything/) · [Quick start](#quick-start) · [The stick](#one-stick-for-every-pc) · [What it can do](#what-it-can-do) · [How it works](#how-it-works) · [Guides](#guides) · [Questions](#questions)
 
 ![Moving through Boot-Anything's boot menu on a PC: desktops, live systems, installers, repair tools and games](docs/images/menu.gif)
 
@@ -18,6 +18,8 @@ Boot-Anything starts PCs without using what is on their disks. There are two way
 - **From a stick.** One USB stick opens a [web browser on any PC](#one-stick-for-every-pc), or loads a system from your own OneDrive or Google Drive. It needs no server.
 
 Nothing has to be installed on the PC, and its own disk stays as it is until you choose something that changes it.
+
+The [online demo](https://leopck.github.io/Boot-Anything/) shows the dashboard and the boot menu with invented PCs, and two of the games run right in it.
 
 ## See it work
 
@@ -52,10 +54,19 @@ After the PC's own firmware is done, the menu takes 0.6 seconds, and the browser
 |---|---|
 | **Run** | Ubuntu, a Debian desktop, Alpine Linux or a [web browser](docs/browser.md) in memory. Nothing is installed. |
 | **Repair** | Test the memory, rescue files, change partitions, copy disks. |
+| **ISO** | [Any ISO file](docs/iso.md) that you drop on the dashboard, without writing it to a stick. |
 | **Install** | Ubuntu, Debian, Fedora, Arch, openSUSE and [Windows 11](docs/windows.md), or [by itself](docs/fleet.md#automatic-installs) by model or serial number. |
 | **Desktops** | [One Windows 11 on the server](docs/desktops.md) that many PCs run at once, fresh at every start. |
 | **Look after PCs** | [See the hardware](docs/fleet.md) of every PC and what changed in it, wake PCs up, and choose what they start next. |
 | **Play** | [Four games](docs/apps.md) that need no operating system at all. |
+
+### Drop an ISO file, start it on any PC
+
+![The boot menu's ISO page, with a list of ISO files](docs/images/iso-menu.png)
+
+Drop a file on the dashboard, and it is in every PC's boot menu at once. Boot-Anything recognises Ubuntu, Debian, Fedora, Arch, openSUSE, Proxmox and systems built like them, and starts small unknown tools as a network drive.
+
+[Guide to ISO files](docs/iso.md), with the list of what has been tried
 
 ### One Windows for a whole room
 
@@ -124,41 +135,21 @@ It is off until you switch it on, and has its own token. Assistants can never in
 
 Only want the stick? [Download it](#one-stick-for-every-pc); you need nothing else.
 
-For the server, you need a Linux computer or a Mac that stays on while PCs start, and a network cable for each PC.
+For the server, you need a Linux computer or a Mac that stays on while PCs start, and a network cable for each PC. Then copy one line:
 
-### With Docker, on Linux
-
-```bash
-git clone https://github.com/leopck/Boot-Anything.git
-cd Boot-Anything
-docker compose up -d --build
-docker compose logs boot-anything
-```
-
-Open the setup link from the log.
-
-> [!IMPORTANT]
-> Boot-Anything needs the host's own network, so Docker Desktop on macOS and Windows does not work. On a Mac, use the steps below.
-
-### Without Docker, on Linux or macOS
+**Linux with Docker**
 
 ```bash
-# macOS
-brew install dnsmasq
-# Debian or Ubuntu
-sudo apt install python3 dnsmasq-base libarchive-tools
-
-# Only for Windows. macOS:
-brew install samba
-# Debian or Ubuntu
-sudo apt install samba 7zip
-
-git clone https://github.com/leopck/Boot-Anything.git
-cd Boot-Anything
-./start.sh
+docker run -d --name boot-anything --restart unless-stopped --network host --cap-drop ALL --cap-add={NET_BIND_SERVICE,NET_ADMIN,NET_RAW,CHOWN,SETUID,SETGID,KILL} -v boot-anything:/data ghcr.io/leopck/boot-anything && docker logs -f boot-anything
 ```
 
-The setup opens in your browser. Boot-Anything asks for your password in the terminal when network boot starts, because answering computers that have no address yet needs administrator rights. To run it without, choose **PCs open a web address** in the first step.
+**Mac, or Linux without Docker**
+
+```bash
+curl -fsSL https://github.com/leopck/Boot-Anything/releases/latest/download/install.sh | bash
+```
+
+Open the setup link that appears. [Installing, updating and removing](docs/install.md) explains both ways, and how to run it from the source code.
 
 ### Four steps in the browser
 
@@ -239,6 +230,7 @@ The Windows image is never copied and never changed while PCs run. Each PC reads
 | **Install** | [Windows 11](docs/windows.md), from Microsoft's ISO | Your server |
 | **Repair** | Memtest86+, SystemRescue, GParted, Clonezilla, Ubuntu 24.04 | Your server |
 | **Games** | Sundown Rally, LAN Lounge, Doom, Game Boy | Your server |
+| **ISO** | [Your own ISO files](docs/iso.md) | Your server |
 | **Your own** | Any Linux with a kernel and an initrd on a web server | Wherever you keep it |
 
 Systems under **Run** and **Repair** work in memory and install nothing. Repair tools can still change disks when you tell them to, and installers can erase them.
@@ -253,6 +245,7 @@ Boot-Anything is young. This is what has been seen working, and what still needs
 |---|---|---|
 | Menu, Ubuntu and the games | Yes | Yes, on a Lenovo Yoga 9 14IAP7 (82LU) |
 | Memory test | Yes | Not yet |
+| ISO files | [Ten of them](docs/iso.md#what-works) | Not yet |
 | Windows 11 setup, and desktops with the game disk on two PCs at once | Yes | Not yet |
 | Automatic installs | Debian. Ubuntu and Fedora only have tests of their answer files | Not yet |
 | Secure Boot, with the official files and with an own key | Yes | Not yet |
@@ -278,6 +271,8 @@ More in [Troubleshooting](docs/troubleshooting.md).
 
 | I want to | Guide |
 |---|---|
+| Install, update or remove Boot-Anything | [Install](docs/install.md) |
+| Start my own ISO files | [ISO files](docs/iso.md) |
 | Install Windows 11 from the network | [Windows](docs/windows.md) |
 | Run a room of PCs from one Windows | [Desktops](docs/desktops.md) |
 | Check hardware, wake PCs, install automatically | [Many computers](docs/fleet.md) |
@@ -345,7 +340,7 @@ Yes, one for every PC that runs Windows, also from the server.
 <details>
 <summary><b>Where is everything stored, and how do I update?</b></summary>
 
-Settings, systems and images are in the `data` folder. Back it up, or delete it to start over. To update Boot-Anything, run `git pull`, then `docker compose up -d --build` or `./start.sh`.
+In one folder or Docker volume. [Install](docs/install.md) says where, and how to update without losing it.
 </details>
 
 ## Options
