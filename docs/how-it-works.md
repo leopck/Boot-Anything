@@ -31,6 +31,7 @@ The router and Boot-Anything both answer the first broadcast. The router gives t
 | [`bootanything/catalog.py`](../bootanything/catalog.py) | Lists the systems and how each one starts |
 | [`bootanything/downloads.py`](../bootanything/downloads.py) | Finds the current version of each system, downloads it and checks it |
 | [`bootanything/menu.py`](../bootanything/menu.py) | Fills in [`menu.ipxe.in`](../bootanything/menu.ipxe.in), and writes Ubuntu's cloud-init settings |
+| [`bootanything/isos.py`](../bootanything/isos.py), [`iso9660.py`](../bootanything/iso9660.py) | Recognise [ISO files](iso.md), and read files straight out of them |
 | [`bootanything/netboot.py`](../bootanything/netboot.py) | Runs dnsmasq for DHCP and TFTP |
 | [`bootanything/fileshare.py`](../bootanything/fileshare.py) | Runs Samba, and writes the script that connects the [Windows setup](windows.md) to it |
 | [`bootanything/images.py`](../bootanything/images.py) | Keeps [Windows desktops](desktops.md), their versions and the computers that use them |

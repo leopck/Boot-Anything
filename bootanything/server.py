@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import cloud, mcp, media, pc_report, remote
+from . import cloud, isos, mcp, media, pc_report, remote
 from .app import BOOT_FILES, BootAnything
 from .catalog import BY_ID, Kind
 from .downloads import WINDOWS
@@ -35,11 +35,13 @@ WEB_FILES = Path(__file__).with_name("web")
 COOKIE = "boot_anything_key"
 COOKIE_AGE_S = 365 * 24 * 3600
 MAX_BODY_BYTES = 100_000
+ISO_UPLOAD = "/api/isos/"
 # Small container images have no list of file types.
 mimetypes.add_type("font/ttf", ".ttf")
 FROM_COMPUTER = re.compile(r"/boot/from/([0-9a-f]{2}(?:-[0-9a-f]{2}){5})/(.+)")
 MAC = r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?|\[[0-9a-fA-F:.]{2,45}\](:[0-9]{1,5})?")
+RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
 
 class Server(ThreadingHTTPServer):
@@ -104,6 +106,39 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 shutil.copyfileobj(file, self.wfile, 1 << 20)
                 self.wfile.write(suffix)
+
+    def _find_range(self, size: int) -> tuple[int, int] | None:
+        """The first byte and the number of bytes that a Range header asks for. None without one that makes
+        sense, which HTTP lets a server answer with the whole file."""
+        match = RANGE.fullmatch(self.headers.get("Range", "").replace(" ", ""))
+        if not match or not any(match.groups()):
+            return None
+        first = int(match[1]) if match[1] else max(0, size - int(match[2]))
+        last = min(int(match[2]), size - 1) if match[1] and match[2] else size - 1
+        return (first, last - first + 1) if first <= last else None
+
+    def _send_from_iso(self, mac: str, address: str, iso_id: str, name: str) -> None:
+        """An ISO file, or a file on it. Drives and installers read them in parts."""
+        iso = self.bootanything.isos.find(iso_id)
+        pieces = isos.find_pieces(iso, name) if iso else None
+        if iso is None or pieces is None:
+            return self._send_error(HTTPStatus.NOT_FOUND)
+        if self.command != "HEAD" and iso.start:
+            is_first_part = name in (f"files/{iso.start.kernel}", f"files/{iso.start.initrd}")
+            self.bootanything.computers.request_iso_file(mac, address, iso.label, is_first_part)
+        size = isos.count_bytes(pieces)
+        wanted = self._find_range(size)
+        first, length = wanted or (0, size)
+        self.send_response(HTTPStatus.PARTIAL_CONTENT if wanted else HTTPStatus.OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if wanted:
+            self.send_header("Content-Range", f"bytes {first}-{first + length - 1}/{size}")
+        self.end_headers()
+        if self.command != "HEAD":
+            for chunk in isos.read_range(iso.path, pieces, first, length):
+                self.wfile.write(chunk)
 
     def _send_stick(self, link_id: str | None) -> None:
         try:
@@ -256,6 +291,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_text(self.bootanything.seed(name))
         if folder == "windows":
             return self._send_text(self.bootanything.file_share.render(name))
+        if folder == "iso" and not remote_request:
+            iso_id, _, file = name.partition("/")
+            return self._send_from_iso(mac, address, iso_id, file)
         if folder == "systems":
             system_id, _, file = name.partition("/")
             if system_id not in BY_ID:
@@ -319,6 +357,22 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._send_error(HTTPStatus.BAD_REQUEST)
 
+    def do_PUT(self) -> None:
+        """An ISO file from the website."""
+        path = unquote(urlsplit(self.path).path)
+        if remote.is_forwarded(self.headers):
+            return self._send_error(HTTPStatus.FORBIDDEN)
+        if not self._is_signed_in() or not self._is_same_site():
+            return self._send_error(HTTPStatus.UNAUTHORIZED)
+        if not path.startswith(ISO_UPLOAD):
+            return self._send_error(HTTPStatus.NOT_FOUND)
+        try:
+            self.bootanything.isos.store(
+                path.removeprefix(ISO_UPLOAD), self.rfile, int(self.headers.get("Content-Length") or 0))
+        except isos.UploadError as error:
+            return self._send_json({"field": "iso", "error": str(error)}, HTTPStatus.BAD_REQUEST)
+        self._send_json(self.bootanything.state())
+
     def _act_cloud(self, action: str, values: dict[str, Any]) -> bool:
         """What the card 'Your cloud' asks for. False for an action that does not exist."""
         folder = self.bootanything.cloud
@@ -342,6 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         computer = re.fullmatch(f"/api/computers/({MAC})/(wake|start-once|cancel-start|reset-install)", path)
         rule = re.fullmatch(r"/api/autoinstall/rules(?:/([0-9a-f]+)/(enable|disable|move|remove))?", path)
         removed_link = re.fullmatch(r"/api/remote/links/([0-9a-f]+)/remove", path)
+        removed_iso = re.fullmatch(r"/api/isos/([0-9a-f]+)/remove", path)
         if path == "/api/settings":
             self.bootanything.change_settings(values)
         elif path == "/api/windows":
@@ -366,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
             self.bootanything.remote.create(values.get("name"))
         elif removed_link:
             self.bootanything.remote.remove(removed_link[1])
+        elif removed_iso:
+            self.bootanything.isos.remove(removed_iso[1])
         elif path == "/api/network/accept":
             self.bootanything.accept_network()
         elif path == "/api/pause":

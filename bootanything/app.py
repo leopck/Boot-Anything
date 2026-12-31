@@ -21,6 +21,7 @@ from .fileshare import FileShare, find_samba
 from .games import WITH_OWN_FILES, find_files
 from .hardware import HardwareStore, ReportError, form_text
 from .images import ImageError, Images
+from .isos import Isos
 from .mcp import BRIDGE_FILE, AiAccess
 from .netboot import UEFI_FILE, Dnsmasq
 from .network import Interface, find_interface, find_reply_interface, is_computer_at, list_interfaces, web_server_answers
@@ -66,6 +67,7 @@ class BootAnything:
         self.key = self._load_key()
         self.computers = Computers()
         self.library = Library(self.systems_folder, iso_folder)
+        self.isos = Isos(iso_folder)
         self.images = Images(folder, self.computers.image_started)
         self.hardware = HardwareStore(folder / "hardware")
         self.one_time_starts = OneTimeStarts(folder / "one-time-starts.json")
@@ -427,10 +429,17 @@ class BootAnything:
             ],
             "systems": systems,
             "windows": {
-                "iso_files": self.library.iso_files(),
+                "iso_files": self.isos.windows_files(),
                 "samba": find_samba() is not None,
                 "firewall": self._firewall_problem,
             },
+            "isos": [
+                {"id": iso.id, "label": iso.label, "file": iso.file, "size_bytes": iso.size, "note": iso.note,
+                 "family": iso.start.family if iso.start else "", "icon": iso.start.icon if iso.start else "disk",
+                 "memory_gb": iso.start.memory_gb if iso.start else 0, "is_known": bool(iso.start and iso.start.kernel),
+                 "is_in_menu": iso.start is not None, "is_windows": iso.is_windows}
+                for iso in self.isos.list()
+            ],
             "images": self.images.list(),
             "disk_problem": self._disk_problem or (LOW_SPACE if disk.free < LOW_SPACE_BYTES else ""),
             "editions": prepare.read_editions(self._setup_files / "sources"),
@@ -476,7 +485,7 @@ class BootAnything:
         once = self.one_time_starts.take(mac)
         plan = None if once else self.autoinstalls.plan(mac, self.hardware.get(mac))
         return menu.render_menu(self.settings, self._offered(), self.images.startable(), mac, files, once, plan,
-                                uses_shims=self._is_signed)
+                                uses_shims=self._is_signed, isos=self.isos.startable())
 
     def remote_menu(self, mac: str) -> str | None:
         """The menu for a computer elsewhere: no Windows, no network disks, no systems of your own."""

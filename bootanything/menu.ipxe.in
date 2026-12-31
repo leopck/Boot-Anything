@@ -18,6 +18,7 @@ set tab ${tab:string}
 # The address names the computer that is booting, so that the server can tell who asks.
 set files ${base}/from/${netX/mac:hexhyp}/systems
 set seed ${base}/from/${netX/mac:hexhyp}/seed
+set iso ${base}/from/${netX/mac:hexhyp}/iso
 
 # Total memory: the SMBIOS size of module N, read as a big-endian number, counts 256 MB units.
 set units:int32 0

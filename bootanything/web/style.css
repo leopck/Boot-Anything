@@ -226,6 +226,13 @@ td { color: var(--muted); text-align: right; }
 .guide .hint { margin-top: 8px; }
 .log { max-height: 320px; font-size: 13px; }
 
+/* ISO files: a place to drop one */
+.drop { display: block; margin: 16px 0 0; padding: 22px; border: 1px dashed var(--control); border-radius: 14px; text-align: center; cursor: pointer; }
+.drop > span { margin-left: 6px; }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); background: var(--panel); }
+.drop p { margin: 0; }
+.drop .file { position: absolute; width: 1px; min-height: 0; height: 1px; padding: 0; opacity: 0; }
+
 /* AI assistants: text to copy into an assistant's settings */
 .copyable { display: flex; align-items: flex-start; gap: 4px; }
 .copyable pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -238,6 +245,7 @@ td { color: var(--muted); text-align: right; }
 }
 @media (max-width: 520px) {
   main, .top { padding-left: 16px; padding-right: 16px; }
+  #top-actions { margin-right: -16px; }
   .preview { padding: 16px; }
   .preview-panel { display: none; }
   dl { grid-template-columns: 1fr; gap: 2px; }

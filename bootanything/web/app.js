@@ -3,6 +3,7 @@
 import { aiSection } from "./ai.js";
 import { cloudSection } from "./cloud.js";
 import { computerExtras, installsSection, internetSection, secureBootSection, stickHelp } from "./fleet.js";
+import { isosSection } from "./isos.js";
 import { ago, details, h, icon, openDetails, plural, size } from "./ui.js";
 
 const REFRESH_MS = 2000;
@@ -437,7 +438,7 @@ function showDashboard() {
   page.replaceChildren(
     statusBanner(),
     h("div", { class: "columns" },
-      h("div", {}, computersSection(), desktopsSection(), systemsSection(), cloudSection(dashboard())),
+      h("div", {}, computersSection(), desktopsSection(), systemsSection(), isosSection(dashboard()), cloudSection(dashboard())),
       h("aside", {}, instructions(), state.service.url && stickHelp(dashboard()))),
     installsSection(dashboard()),
     ...(state.settings.secure_boot ? [secureBootSection(dashboard())] : []),
