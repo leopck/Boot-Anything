@@ -1,0 +1,543 @@
+#!/bin/sh
+# shellcheck shell=dash
+# Start in the background, wait without using the screen, or join interactively.
+# The home and server menus also source this file for settings and the shared pages.
+
+SETTINGS_NAME=boot-anything-linux.txt
+PAGE=/run/page
+STICK=/run/stick
+WPA_CONTROL=/run/wpa_supplicant
+LINK_POLLS=30
+# A USB network adapter takes a moment to appear, and its link some seconds to come up.
+NETWORK_BOOT_LINK_POLLS=200
+DISK_POLLS=40
+# Alpine's kernel has no "ascii" character set, which FAT would use by default.
+FAT_OPTIONS="iocharset=iso8859-1,codepage=437"
+JOIN_POLLS=150
+SCAN_POLLS=30
+
+NETWORK=""
+PASSWORD=""
+SERVER=""
+SETTINGS_FILE=""
+INTERFACE=""
+WIFI=""
+JOINED=""
+
+log() {
+	echo "boot-anything-network: $*" >&2
+}
+
+# Pages
+
+page() {
+	: > "$PAGE"
+}
+
+add() {
+	# One record: its fields, joined with tabs.
+	local IFS='	'
+	printf '%s\n' "$*" >> "$PAGE"
+}
+
+show() {
+	bdmenu "$PAGE"
+}
+
+status_line() {
+	if [ -n "$JOINED" ]; then
+		add status "$JOINED" "$(address_of "$INTERFACE")"
+	else
+		add status "Boot-Anything"
+	fi
+}
+
+say() {
+	# A page that stays on screen while something happens: icon, heading, text.
+	page
+	add message "$1" "$2" "$3"
+	status_line
+	add nowait
+	show
+}
+
+ask() {
+	# Prints what was typed; fails when the person pressed Esc. Arguments: secret|plain, heading,
+	# text, prompt, initial value.
+	page
+	add message "$4" "$2" "$3"
+	add input "$1" "$5" "${6:-}"
+	status_line
+	show
+}
+
+# Problems are shown with ways out, and print the chosen way.
+problem() {
+	page
+	add title "$1"
+	add item "" again info "Try again" "$2"
+	[ -n "$WIFI" ] && add item "" network wifi "Choose another network" "Shows the Wi-Fi networks again."
+	add item "" home back "Back" "Returns to the home menu."
+	add item "" restart restart "Restart" "Restarts this computer."
+	add item "" shell shell "Commands" "A Linux command line, for finding out what went wrong. Type exit to come back."
+	status_line
+	show
+}
+
+handle_way_out() {
+	case "$1" in
+	home|"") return 1 ;;
+	restart) reboot -f ;;
+	shell) bdmenu --text; sh; return 0 ;;
+	network) NETWORK=""; PASSWORD=""; JOINED=""; return 1 ;;
+	esac
+	return 0
+}
+
+# Settings next to the .efi file
+
+# systemd-stub reports the EFI path as UTF-16 with four bytes of attributes.
+efi_path() {
+	local variable
+	for variable in /sys/firmware/efi/efivars/StubImageIdentifier-* /sys/firmware/efi/efivars/LoaderImageIdentifier-*; do
+		[ -f "$variable" ] || continue
+		# shellcheck disable=SC1003
+		dd if="$variable" bs=1 skip=4 2>/dev/null | tr -d '\000' | tr '\\' '/'
+		return
+	done
+}
+
+find_settings() {
+	local device folder
+	folder=$STICK${1%/*}
+	for device in /dev/sd?[0-9]* /dev/nvme?n?p* /dev/mmcblk?p* /dev/vd?[0-9]* /dev/sd? /dev/vd?; do
+		[ -b "$device" ] || continue
+		mount -t vfat -o "ro,$FAT_OPTIONS" "$device" "$STICK" 2>/dev/null || continue
+		if [ -f "$STICK$1" ]; then
+			SETTINGS_FILE=$folder/$SETTINGS_NAME
+			if [ ! -f "$SETTINGS_FILE" ] && [ -f "$STICK/$SETTINGS_NAME" ]; then
+				SETTINGS_FILE=$STICK/$SETTINGS_NAME
+			fi
+			printf '%s\n' "$folder" > /run/boot-folder
+			printf '%s\n' "$SETTINGS_FILE" > /run/settings
+			return 0
+		fi
+		umount "$STICK"
+	done
+	return 1
+}
+
+setting() {
+	[ -f "$SETTINGS_FILE" ] || return 0
+	sed -n "/^[[:space:]]*$1[[:space:]]*=/ {s/^[^=]*=[[:space:]]*//;s/[[:space:]]*$//;p;q;}" "$SETTINGS_FILE"
+}
+
+load_settings() {
+	local arg
+	[ ! -s /run/settings ] || read -r SETTINGS_FILE < /run/settings
+	NETWORK=$(setting network)
+	PASSWORD=$(setting password)
+	SERVER=$(setting server)
+	START=$(setting start)
+	BOOT_ANYTHING_URL=$(setting page)
+	BOOT_ANYTHING_KEYBOARD=$(setting keyboard)
+	# /proc/cmdline is one line of space-separated arguments.
+	# shellcheck disable=SC2013
+	for arg in $(cat /proc/cmdline); do
+		case "$arg" in
+		boot-anything.start=*) START=${arg#*=} ;;
+		boot-anything.server=*) SERVER=${arg#*=}; SERVER=${SERVER#http://}; SERVER=${SERVER%/boot} ;;
+		esac
+	done
+	export BOOT_ANYTHING_URL BOOT_ANYTHING_KEYBOARD
+	export BOOT_ANYTHING_SERVER="$SERVER"
+}
+
+save_settings() {
+	local key status
+	[ -n "$SETTINGS_FILE" ] || return 1
+	case "$1" in
+	server) key=server ;;
+	network) key='network|password' ;;
+	esac
+	# A new server address is not permission to store a typed Wi-Fi password.
+	{
+		if [ -f "$SETTINGS_FILE" ]; then
+			grep -Ev "^[[:space:]]*($key)[[:space:]]*=" "$SETTINGS_FILE"
+		else
+			echo "# Anyone who has this stick can read the password."
+		fi
+		case "$1" in
+		server) printf 'server = %s\n' "$SERVER" ;;
+		network) printf 'network = %s\npassword = %s\n' "$NETWORK" "$PASSWORD" ;;
+		esac
+	} > /run/new-settings
+	mount -o "remount,rw,$FAT_OPTIONS" "$STICK" || return 1
+	cp /run/new-settings "$SETTINGS_FILE.new" && mv "$SETTINGS_FILE.new" "$SETTINGS_FILE"
+	status=$?
+	rm -f /run/new-settings
+	mount -o "remount,ro,$FAT_OPTIONS" "$STICK" || return 1
+	return "$status"
+}
+
+# Drivers
+
+load_drivers() {
+	# Loading a bus driver can expose new devices. Avoid probing old devices again
+	# while waiting for a USB disk. Keep radios back until their firmware is available.
+	cat /sys/bus/*/devices/*/modalias 2>/dev/null | sort -u > /run/aliases
+	cmp -s /run/aliases /run/probed && return 0
+	grep -Ff /etc/boot-anything/radios /run/aliases > /run/radios
+	# BusyBox grep -v -f excludes everything when the pattern file is empty.
+	awk 'FILENAME == ARGV[1] { radio[$0]; next } !($0 in radio)' /run/radios /run/aliases |
+		xargs -r modprobe -a -q 2>/dev/null
+	mv /run/aliases /run/probed
+}
+
+# iPXE loaded this Linux over a cable, and supplies the server and the first page itself.
+is_network_boot() {
+	grep -q 'boot-anything.server=' /proc/cmdline
+}
+
+wait_for_settings() {
+	local path poll=0
+	# Do not search local disks.
+	is_network_boot && return 0
+	modprobe -q efivarfs && mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+	path=$(efi_path)
+	[ -n "$path" ] || path=/EFI/BOOT/BOOTX64.EFI
+	mkdir -p "$STICK"
+	while [ "$poll" -lt "$DISK_POLLS" ]; do
+		find_settings "$path" && return 0
+		sleep 0.1
+		load_drivers
+		poll=$((poll + 1))
+	done
+	log "no FAT partition with this .efi found"
+}
+
+load_radios() {
+	local device
+	[ -s /run/radios ] || return 0
+	if grep -q '^wifi.img ' /etc/images && [ ! -d /run/wifi/lib/modules ]; then
+		mkdir -p /run/wifi
+		device=$(boot-anything-image open wifi.img) || return 1
+		if ! mount -t squashfs -o ro "$device" /run/wifi || [ ! -d "/run/wifi/lib/modules/$(uname -r)" ]; then
+			echo "The Wi-Fi drivers in wifi.img do not match this version. Write the stick again." > /run/wifi-error
+			return 1
+		fi
+		echo /run/wifi/lib/firmware > /sys/module/firmware_class/parameters/path
+		rm -f /run/wifi-error
+	fi
+	xargs -r modprobe -a -q < /run/radios
+}
+
+wireless_interface() {
+	local path
+	for path in /sys/class/net/*/wireless /sys/class/net/*/phy80211; do
+		[ -e "$path" ] && { basename "$(dirname "$path")"; return 0; }
+	done
+	return 1
+}
+
+wired_interfaces() {
+	local path name
+	for path in /sys/class/net/*; do
+		name=$(basename "$path")
+		[ "$name" = lo ] && continue
+		[ -e "$path/wireless" ] || [ -e "$path/phy80211" ] && continue
+		# Bridged cables belong to something else, such as the test access point.
+		[ -e "$path/device" ] && [ ! -e "$path/master" ] || continue
+		echo "$name"
+	done
+}
+
+address_of() {
+	ip -4 -o addr show dev "$1" 2>/dev/null | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -n 1
+}
+
+mac_of() {
+	tr ':' '-' < "/sys/class/net/$1/address"
+}
+
+get_address() {
+	local connected_s
+	udhcpc -i "$1" -q -n -t 5 -T 3 -s /usr/share/udhcpc/default.script >&2 || return 1
+	read -r connected_s _ < /proc/uptime
+	echo "$connected_s" > /run/network-time
+}
+
+# A cable
+
+connect_cable() {
+	local name poll=0 polls=$LINK_POLLS names carrier network_boot=""
+	if is_network_boot; then
+		network_boot=yes
+		polls=$NETWORK_BOOT_LINK_POLLS
+	fi
+	while [ "$poll" -lt "$polls" ]; do
+		[ -z "$network_boot" ] || load_drivers
+		names=$(wired_interfaces)
+		[ -n "$names$network_boot" ] || return 1
+		for name in $names; do
+			# The carrier cannot be read until the interface is up.
+			if ! read -r carrier 2>/dev/null < "/sys/class/net/$name/carrier"; then
+				ip link set "$name" up
+				continue
+			fi
+			[ "$carrier" = 1 ] || continue
+			if get_address "$name"; then
+				INTERFACE=$name
+				JOINED="Network cable"
+				return 0
+			fi
+			ip link set "$name" down
+			return 1
+		done
+		sleep 0.1
+		poll=$((poll + 1))
+	done
+	return 1
+}
+
+# Wi-Fi
+
+start_supplicant() {
+	[ -S "$WPA_CONTROL/$WIFI" ] && return 0
+	printf 'ctrl_interface=%s\nupdate_config=0\n' "$WPA_CONTROL" > /run/wpa_supplicant.conf
+	ip link set "$WIFI" up
+	wpa_supplicant -B -i "$WIFI" -c /run/wpa_supplicant.conf -D nl80211 >&2
+}
+
+wpa() {
+	wpa_cli -p "$WPA_CONTROL" -i "$WIFI" "$@"
+}
+
+# Lines of: signal, flags, name; strongest first, each name once.
+scan() {
+	local poll=0
+	wpa scan > /dev/null
+	while [ "$poll" -lt "$SCAN_POLLS" ]; do
+		wpa scan_results | grep -q '^..:' && break
+		sleep 0.2
+		poll=$((poll + 1))
+	done
+	wpa scan_results | awk -F '\t' 'NR > 1 && $5 != "" && !seen[$5]++ { print $3 "\t" $4 "\t" $5 }' |
+		sort -t "$(printf '\t')" -k1,1 -n -r
+}
+
+describe_security() {
+	case "$1" in
+	*EAP*) echo "Enterprise sign-in, which Boot-Anything cannot use" ;;
+	*SAE*WPA2*|*WPA2*SAE*) echo "WPA2 and WPA3" ;;
+	*SAE*) echo "WPA3" ;;
+	*WPA2*|*RSN*) echo "WPA2" ;;
+	*WPA*) echo "WPA" ;;
+	*WEP*) echo "WEP, which Boot-Anything cannot use" ;;
+	*) echo "Open, without a password" ;;
+	esac
+}
+
+describe_signal() {
+	if [ "$1" -ge -60 ]; then echo Strong
+	elif [ "$1" -ge -72 ]; then echo Good
+	else echo Weak
+	fi
+}
+
+choose_network() {
+	local results number choice signal flags name
+	while true; do
+		say wifi "Looking for Wi-Fi networks" "This takes a few seconds."
+		results=$(scan)
+		page
+		add title "Choose a Wi-Fi network"
+		number=0
+		echo "$results" > /run/networks
+		while IFS="$(printf '\t')" read -r signal flags name; do
+			[ -n "$name" ] || continue
+			number=$((number + 1))
+			add item "" "network$number" wifi "$name" \
+				"$(describe_signal "$signal") signal. Security: $(describe_security "$flags")."
+		done < /run/networks
+		add item "" again restart "Look again" "Searches for networks once more."
+		add item "" hidden info "Type a network name" "For a network that does not show its name."
+		status_line
+		choice=$(show) || return 1
+		case "$choice" in
+		again) continue ;;
+		hidden)
+			NETWORK=$(ask plain "Network name" "Type the name exactly as it is written on the router." \
+				wifi "Network name") || continue
+			NETWORK_FLAGS="WPA2-PSK SAE"
+			return 0 ;;
+		network*)
+			number=${choice#network}
+			NETWORK=$(sed -n "${number}p" /run/networks | cut -f 3)
+			NETWORK_FLAGS=$(sed -n "${number}p" /run/networks | cut -f 2)
+			return 0 ;;
+		esac
+	done
+}
+
+hex() {
+	printf '%s' "$1" | od -An -tx1 | tr -d ' \n'
+}
+
+join_network() {
+	local id second state
+	wpa remove_network all > /dev/null
+	id=$(wpa add_network | tail -n 1)
+	wpa set_network "$id" ssid "$(hex "$NETWORK")" > /dev/null
+	wpa set_network "$id" scan_ssid 1 > /dev/null
+	if [ -n "$PASSWORD" ]; then
+		# WPA2 and WPA3 with one setting: the router chooses.
+		wpa set_network "$id" key_mgmt "WPA-PSK WPA-PSK-SHA256 SAE" > /dev/null
+		wpa set_network "$id" ieee80211w 1 > /dev/null
+		wpa set_network "$id" psk "\"$PASSWORD\"" > /dev/null || return 1
+	else
+		wpa set_network "$id" key_mgmt NONE > /dev/null
+	fi
+	wpa select_network "$id" > /dev/null
+	second=0
+	while [ "$second" -lt "$JOIN_POLLS" ]; do
+		state=$(wpa status | sed -n 's/^wpa_state=//p')
+		[ "$state" = COMPLETED ] && return 0
+		sleep 0.2
+		second=$((second + 1))
+	done
+	log "joining $NETWORK ended in state $state"
+	return 1
+}
+
+ask_password() {
+	case "$NETWORK_FLAGS" in
+	*EAP*|*WEP*) return 0 ;;
+	*WPA*|*RSN*|*SAE*) ;;
+	*) PASSWORD=""; return 0 ;;
+	esac
+	PASSWORD=$(ask secret "Password for $NETWORK" "The Wi-Fi password, as on the router or its label." \
+		shield "Password") || return 1
+}
+
+offer_to_remember() {
+	local choice
+	[ -n "$SETTINGS_FILE" ] || return 0
+	page
+	add title "Remember this network?"
+	add item "" remember usb "Remember on this stick" \
+		"Boot-Anything Wi-Fi joins $NETWORK by itself next time. The password is stored as plain text in $SETTINGS_NAME, so anyone who has this stick can read it."
+	add item "" once wifi "Only this time" "Nothing is stored. You type the password again next time."
+	status_line
+	choice=$(show) || return 0
+	if [ "$choice" = remember ]; then
+		save_settings network || say alert "Not stored" "The stick cannot be written to. Everything works for now."
+	fi
+}
+
+connect_wifi() {
+	local typed choice
+	WIFI=$(wireless_interface) || return 1
+	start_supplicant
+	while true; do
+		typed=""
+		if [ -z "$NETWORK" ]; then
+			choose_network || return 1
+			ask_password || { NETWORK=""; continue; }
+			typed=yes
+		fi
+		say wifi "Joining $NETWORK" "This can take up to half a minute."
+		if join_network && { say wifi "Joining $NETWORK" "Asking the router for an address."; get_address "$WIFI"; }; then
+			INTERFACE=$WIFI
+			JOINED="Wi-Fi: $NETWORK"
+			[ -n "$typed" ] && offer_to_remember
+			return 0
+		fi
+		choice=$(problem "Could not join $NETWORK" "Check the password, and that the router is in reach.")
+		case "$choice" in home|"") return 1 ;; esac
+		handle_way_out "$choice" || continue
+		[ "$choice" = again ] && [ -n "$typed" ] && { ask_password || NETWORK=""; }
+		[ "$choice" = again ] && [ -z "$typed" ] && NETWORK=""
+	done
+}
+
+publish_network() {
+	printf '%s\n' "$JOINED" > /run/joined
+	printf '%s %s\n' "$INTERFACE" "$(address_of "$INTERFACE")" > /run/address
+	mv /run/address /run/network
+	(ntpd -n -q -p pool.ntp.org && touch /run/network-clock) </dev/null >>/run/network.log 2>&1 &
+}
+
+join_saved() {
+	[ -n "$NETWORK" ] || return 1
+	WIFI=$(wireless_interface) || return 1
+	start_supplicant && join_network && get_address "$WIFI" || return 1
+	INTERFACE=$WIFI
+	JOINED="Wi-Fi: $NETWORK"
+}
+
+network_start() {
+	local cable
+	modprobe -a -q vfat nls_cp437 nls_iso8859_1 af_packet usbhid hid_generic
+	load_drivers
+	load_drivers
+	if [ -x /bin/boot-anything-test-ap ]; then
+		/bin/boot-anything-test-ap
+	fi
+	(connect_cable && publish_network) &
+	cable=$!
+	wait_for_settings
+	load_settings
+	printf '%s\n' "${START:-menu}" > /run/first
+	mv /run/first /run/start
+	[ -s /run/network ] || load_radios
+	wait "$cable" && return 0
+	join_saved && publish_network
+}
+
+wait_network() {
+	local polls=$(($1 * 10))
+	while [ ! -s /run/network ] && [ ! -e /run/ask-network ] && [ "$polls" -gt 0 ]; do
+		sleep 0.1
+		polls=$((polls - 1))
+	done
+	[ -s /run/network ] || return 1
+	read -r INTERFACE _ < /run/network
+	read -r JOINED < /run/joined
+}
+
+network_join() {
+	local choice reason
+	if [ ! -s /run/network ] && [ ! -e /run/ask-network ]; then
+		say network "Joining the network" "Looking for a network cable or a saved Wi-Fi network."
+	fi
+	wait_network 90 && return 0
+	load_settings
+	NETWORK=""
+	while true; do
+		if wireless_interface >/dev/null; then
+			connect_wifi || return 1
+			publish_network
+			return 0
+		fi
+		if [ -f /run/wifi-error ]; then
+			read -r reason < /run/wifi-error
+			choice=$(problem "Cannot load wifi.img" "$reason")
+		else
+			choice=$(problem "No network found" "Plug in a network cable or turn on Wi-Fi.")
+		fi
+		handle_way_out "$choice" || return 1
+		load_drivers
+		load_radios
+		if connect_cable; then publish_network; return 0; fi
+	done
+}
+
+if [ "${0##*/}" = boot-anything-network ]; then
+	case "$1" in
+	start) network_start || touch /run/ask-network ;;
+	join) network_join ;;
+	wait) wait_network "$2" ;;
+	*) echo "usage: boot-anything-network start | join | wait SECONDS" >&2; exit 2 ;;
+	esac
+fi

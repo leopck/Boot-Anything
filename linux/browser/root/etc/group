@@ -1,0 +1,7 @@
+root:x:0:root
+audio:x:18:browser
+video:x:27:browser
+input:x:97:
+render:x:98:browser
+browser:x:1000:
+nobody:x:65534:

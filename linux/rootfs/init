@@ -1,26 +1,30 @@
 #!/bin/busybox sh
-# The first program of Boot-Anything's one-file Linux. It prepares the system and runs boot-anything-wifi on
-# the screen; if that ever ends, it offers a shell, so that a computer never just hangs.
+# shellcheck shell=dash
+# The home menu never waits for a disk, a network cable or a Wi-Fi scan.
 
 /bin/busybox --install -s /bin
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
 mount -t proc proc /proc
+read -r linux_s _ < /proc/uptime
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts /run
 mount -t devpts devpts /dev/pts
 # Downloads for the next system wait here, so it may use most of the memory.
 mount -t tmpfs -o size=90% tmpfs /run
-modprobe efivarfs 2>/dev/null && mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+echo "$linux_s" > /run/linux-time
 echo 3 > /proc/sys/kernel/printk
+# Firefox looks up the name of its PC when it starts, and waits 10 seconds if nobody knows it.
+# /etc/hosts of browser.img has the same name.
+echo boot-anything > /proc/sys/kernel/hostname
 # The kernel loads some modules by itself, such as the one for raw network packets.
 echo /bin/modprobe > /proc/sys/kernel/modprobe
-[ -x /bin/boot-anything-test-ap ] && /bin/boot-anything-test-ap
+/bin/boot-anything-network start >>/run/network.log 2>&1 &
 
 while true; do
-	setsid -c sh -c 'exec /bin/boot-anything-wifi </dev/tty1 >/dev/tty1 2>/run/boot-anything-wifi.log'
+	setsid -c sh -c 'exec /bin/boot-anything-home </dev/tty1 >/dev/tty1 2>>/run/home.log'
 	bdmenu --text
-	echo "Boot-Anything Wi-Fi stopped. Its log is in /run/boot-anything-wifi.log. Type exit to start it again."
+	echo "Boot-Anything stopped. Its log is in /run/home.log. Type exit to start it again."
 	setsid -c sh -c 'exec sh </dev/tty1 >/dev/tty1 2>&1'
 done

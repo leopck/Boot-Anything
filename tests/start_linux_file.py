@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Start the one-file Linux for Wi-Fi in a virtual PC, and wait until its menu is on the screen.
+"""Start Boot-Anything Linux in a virtual PC and wait until its home menu is on the screen.
 
-    tests/start_wifi_file.py linux/out/boot-anything-wifi.efi
+    tests/start_linux_file.py linux/out/boot-anything-linux.efi
 
 The virtual PC has a network cable and no Boot-Anything server. Needs qemu-system-x86_64, OVMF and Pillow.
 """
@@ -28,7 +28,7 @@ ACCENT = tuple(PALETTE["accent"].to_bytes(3, "big"))
 """The menu's orange, which neither the firmware nor the kernel ever draws."""
 MIN_ACCENT_PIXELS = 100
 TIMEOUT_S = 420
-INTERVAL_S = 5
+INTERVAL_S = 1
 
 
 def start_pc(folder: Path, program: Path, code: Path, variables: Path) -> subprocess.Popen[bytes]:

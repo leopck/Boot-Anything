@@ -1,0 +1,40 @@
+#!/bin/sh
+# shellcheck shell=dash
+# Prints the files of browser.img in the order that starting Firefox opens them, for
+# linux/browser/start-order.txt; browser.py stores their data first, in this order.
+#
+# Run it in Boot-Anything Linux (Power, Commands, or a serial console) after the browser has been
+# started once, so that the image is mounted, with the network up. It starts the browser again;
+# close it when the first page is on the screen. Copy it to the PC with the image, for example on
+# the stick: sh /run/stick/record-start-order > /run/start-order.txt
+
+ROOT=/run/browser
+IMAGE=$ROOT/image
+MEMORY=$ROOT/record
+SYSTEM=$ROOT/recorded
+
+mountpoint -q "$IMAGE" || { echo "Start the browser once first." >&2; exit 1; }
+mkdir -p "$MEMORY" "$SYSTEM"
+mount -t tmpfs tmpfs "$MEMORY"
+mkdir -p "$MEMORY/upper" "$MEMORY/work"
+mount -t overlay -o "lowerdir=$IMAGE,upperdir=$MEMORY/upper,workdir=$MEMORY/work" overlay "$SYSTEM"
+for folder in dev proc sys; do
+	mount --rbind "/$folder" "$SYSTEM/$folder"
+done
+cp /etc/resolv.conf "$SYSTEM/etc/resolv.conf"
+# inotify reports every file opened in the folders it watches, in order. All folders go to one
+# inotifyd, which adds its watches before the browser starts.
+# shellcheck disable=SC2046 # One argument per folder; the image's folder names have no spaces.
+set -- $(find "$IMAGE" -type d | sed "s|^$IMAGE|$SYSTEM|; s/\$/:r/")
+inotifyd - "$@" > "$MEMORY/opened" &
+watcher=$!
+sleep 10
+# shellcheck disable=SC2016 # The inner shell expands $0.
+unshare --mount --pid --fork sh -c 'cd "$0" && mount --move . / && exec chroot . /sbin/start-browser' "$SYSTEM"
+kill "$watcher"
+# Lines are "r<TAB>folder<TAB>name"; print each file once, by its path in the image.
+awk -F '\t' -v root="$SYSTEM/" 'NF == 3 { path = substr($2 "/" $3, length(root) + 1); if (!(path in seen)) { seen[path]; print path } }' \
+	"$MEMORY/opened"
+echo "$(wc -l < "$MEMORY/opened") files opened in $# folders" >&2
+umount -l "$SYSTEM"
+umount -l "$MEMORY"

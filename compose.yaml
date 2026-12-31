@@ -1,13 +1,21 @@
 services:
   boot-anything:
     image: ghcr.io/leopck/boot-anything:latest
-    build: .
     container_name: boot-anything
     restart: unless-stopped
     # Computers find Boot-Anything with broadcasts, which only reach the host's own network.
     network_mode: host
+    cap_drop: [ALL]
     cap_add:
-      - NET_ADMIN # dnsmasq needs it to answer computers that have no address yet
+      # dnsmasq uses UDP 67, 69 and 4011 and answers PCs without an address.
+      - NET_BIND_SERVICE
+      - NET_ADMIN
+      - NET_RAW
+      # dnsmasq gives its PID file to nobody. Samba also switches users.
+      - CHOWN
+      - SETUID
+      - SETGID
+      - KILL # Stop dnsmasq after it becomes nobody.
     volumes:
       - ./data:/data
     environment:

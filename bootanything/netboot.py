@@ -95,11 +95,12 @@ class Dnsmasq:
     def start(self, interface: Interface, uefi_file: str = UEFI_FILE) -> None:
         self.stop()
         self.lines.clear()
-        self._pid_file.unlink(missing_ok=True)
-        self._config.write_text(render_config(interface, self._tftp_folder, self._pid_file, uefi_file))
         program = find_dnsmasq()
         if program is None:
-            raise FileNotFoundError("dnsmasq is not installed on this server.")
+            raise FileNotFoundError(
+                "Install dnsmasq to answer PCs automatically, or choose “PCs open a web address” in Settings.")
+        self._pid_file.unlink(missing_ok=True)
+        self._config.write_text(render_config(interface, self._tftp_folder, self._pid_file, uefi_file))
         command = [program, "--keep-in-foreground", "--log-facility=-", f"--conf-file={self._config}"]
         if os.geteuid() == 0:
             # Only the container's folders are sure to be readable by an unprivileged user.

@@ -1,0 +1,119 @@
+#!/bin/sh
+# shellcheck shell=dash
+# shellcheck source=/dev/null
+. /bin/boot-anything-network
+
+home() {
+	local source="This stick" ready=""
+	if [ -f /run/start ]; then
+		ready=yes
+		load_settings
+		if [ -n "$first" ]; then
+			case "$START" in browser|cloud) echo "$START"; return ;; esac
+		fi
+		[ -f /run/boot-folder ] || source="Network server"
+	fi
+	page
+	add title "Boot-Anything"
+	add item "" browser globe "Browse the web" "Open a browser on this PC. You can start it without installing anything. Close it with x at the top right, or Ctrl+Q." \
+		"Runs from" "$source" "Keeps" "Nothing after power off"
+	add item "" cloud download "Start from your cloud" "Sign in to open a system you keep online." \
+		"Works with" "OneDrive, Google Drive" "Needs" "Internet access"
+	add item "" server network "Start from your Boot-Anything server" "Choose a system on your own network. Works with a cable or Wi-Fi." \
+		"Server" "${SERVER:-Ask when starting}"
+	add item "" power power "Power" "Restart this PC, shut it down or open a command line."
+	[ -z "$selection" ] || add default "$selection"
+	if wait_network 0; then
+		status_line
+	elif [ -e /run/ask-network ]; then
+		add status "Not connected"
+	else
+		add status "Connecting"
+		# If settings arrive first, redraw again for the network.
+		[ -z "$ready" ] || add watch /run/network /run/ask-network
+	fi
+	[ -n "$ready" ] || add watch /run/start
+	show
+}
+
+firmware_time() {
+	local path value
+	path=/sys/firmware/acpi/fpdt/boot/bootloader_launch_ns
+	if [ -r "$path" ]; then
+		read -r value < "$path"
+		if [ "$value" -gt 0 ]; then
+			awk -v ns="$value" 'BEGIN { printf "%.2f s", ns / 1000000000 }'
+			return
+		fi
+	fi
+	for path in /sys/firmware/efi/efivars/LoaderTimeInitUSec-*; do
+		[ -r "$path" ] || break
+		value=$(dd if="$path" bs=1 skip=4 2>/dev/null | tr -d '\000')
+		case "$value" in ''|0|*[!0-9]*) break ;; esac
+		awk -v us="$value" 'BEGIN { printf "%.2f s", us / 1000000 }'
+		return
+	done
+	if [ -s /run/counter ]; then
+		dmesg | awk '
+			NR == 1 { ticks=$1; mhz=$2; uptime=$3; next }
+			/tsc: .* MHz/ && !mhz { for (i=2; i<=NF; i++) if ($i == "MHz") mhz=$(i-1) }
+			END {
+				s = mhz ? ticks / (mhz * 1000000) - uptime : 0
+				if (s >= 0.2 && s <= 120) { printf "About %.1f s", s; exit 0 }
+				exit 1
+			}' /run/counter - && return
+	fi
+	echo "Not known"
+}
+
+start_times() {
+	local network="Not connected"
+	[ ! -s /run/network-time ] || network="$(cat /run/network-time) s"
+	add row
+	add row "This start" ""
+	add row "Firmware" "$(firmware_time)"
+	add row "Linux" "$(cat /run/linux-time) s to first program"
+	add row "Menu" "$(cat /run/menu-time) s"
+	add row "Network" "$network"
+}
+
+power() {
+	page
+	add title Power
+	add item "" restart restart "Restart" "Restart this PC."
+	add item "" poweroff power "Shut down" "Turn this PC off."
+	add item "" shell shell "Commands" "Open a Linux command line. Type exit to come back."
+	add item "" home back "Back" "Return to the home menu."
+	start_times
+	case "$(show)" in
+	restart) reboot -f ;;
+	poweroff) poweroff -f ;;
+	shell) bdmenu --text; sh ;;
+	esac
+}
+
+first=yes
+selection=""
+while true; do
+	choice=$(home)
+	case "$choice" in
+	refresh:*) selection=${choice#refresh:}; [ -z "$selection" ] || first=""; continue ;;
+	esac
+	first=""
+	selection=$choice
+	case "$choice" in
+	power) power ;;
+	browser|cloud|server)
+		# Even if the first key arrived before the stick, use its settings.
+		if [ ! -f /run/start ]; then
+			say usb "Reading the stick" "Looking for Boot-Anything settings."
+			while [ ! -f /run/start ]; do sleep 0.05; done
+		fi
+		load_settings
+		case "$choice" in
+		browser) /bin/boot-anything-browser ;;
+		cloud) network_join && /bin/boot-anything-cloud ;;
+		server) /bin/boot-anything-wifi ;;
+		esac ;;
+	esac
+done

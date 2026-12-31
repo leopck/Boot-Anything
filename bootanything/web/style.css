@@ -174,7 +174,7 @@ a { color: var(--accent); }
 .status.good h1 { color: var(--good); }
 .status.warn h1 { color: var(--accent); }
 .status.bad h1 { color: var(--bad); }
-.status p:last-child { margin-bottom: 0; }
+.status p:last-child { margin-bottom: 0; overflow-wrap: anywhere; }
 
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0 56px; }
 .rows { margin: 0; padding: 0; list-style: none; }
@@ -199,6 +199,8 @@ dl.compact { gap: 6px 24px; margin: 4px 0 8px; font-size: 16px; }
 .rows details { margin: 4px 0 0; }
 a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; border: 1px solid var(--control); border-radius: 12px; color: var(--text); font-weight: 500; text-decoration: none; }
 a.button:hover { background: var(--selected); }
+a.button.quiet { border-color: transparent; color: var(--muted); }
+a.button.quiet:hover { color: var(--text); }
 .panel { margin: 16px 0 0; padding: 20px; border-radius: 14px; background: var(--panel); }
 .panel input, .panel select, .panel textarea { background-color: var(--background); }
 .panel .choices { margin-bottom: 20px; }
@@ -224,6 +226,18 @@ td { color: var(--muted); text-align: right; }
 .guide .hint { margin-top: 8px; }
 .log { max-height: 320px; font-size: 13px; }
 
+/* ISO files: a place to drop one */
+.drop { display: block; margin: 16px 0 0; padding: 22px; border: 1px dashed var(--control); border-radius: 14px; text-align: center; cursor: pointer; }
+.drop > span { margin-left: 6px; }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); background: var(--panel); }
+.drop p { margin: 0; }
+.drop .file { position: absolute; width: 1px; min-height: 0; height: 1px; padding: 0; opacity: 0; }
+
+/* AI assistants: text to copy into an assistant's settings */
+.copyable { display: flex; align-items: flex-start; gap: 4px; }
+.copyable pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.offscreen { position: fixed; left: -9999px; }
+
 @media (max-width: 860px) {
   .columns, .preview-body { grid-template-columns: 1fr; }
   h1 { font-size: 28px; }
@@ -231,6 +245,7 @@ td { color: var(--muted); text-align: right; }
 }
 @media (max-width: 520px) {
   main, .top { padding-left: 16px; padding-right: 16px; }
+  #top-actions { margin-right: -16px; }
   .preview { padding: 16px; }
   .preview-panel { display: none; }
   dl { grid-template-columns: 1fr; gap: 2px; }

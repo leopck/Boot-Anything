@@ -12,6 +12,7 @@ from .autoinstall import Plan
 from .catalog import BY_ID, SYSTEMS, Kind, Section, System
 from .games import GameFile
 from .images import Image
+from .isos import Iso, Start, disc_url, kernel_options
 from .prepare import FILES
 from .rules import OneTimeStart
 from .secureboot import secure_boot_start
@@ -20,6 +21,7 @@ from .settings import IMAGE_PREFIX, START_FROM_DISK, CustomSystem, Settings
 TEMPLATE = Path(__file__).with_name("menu.ipxe.in")
 PICTURES = Path(__file__).with_name("boot") / "pictures"
 CUSTOM_PAGE = "Custom"
+ISO_PAGE = "ISO"
 DESKTOPS_PAGE = "Desktops"
 CHANGE_COUNTDOWN_S = 10
 """How long a computer that changes an image waits before it continues with that by itself."""
@@ -88,7 +90,7 @@ def _start_linux(label: str, name: str, kernel: str, initrd: str, args: str, shi
         f"set name {name}",
         f"set kernel {kernel}",
         f"set initrd {initrd}" if initrd else "clear initrd",
-        "clear elsewhere" if kernel.startswith("${files}") else "set elsewhere yes",
+        "clear elsewhere" if kernel.startswith(("${files}", "${iso}")) else "set elsewhere yes",
         f"set args {args}" if args else "clear args",
         f"set shim {shim}" if shim else "clear shim",
         "goto start_linux",
@@ -156,6 +158,53 @@ def _start(system: System, uses_shims: bool) -> list[str]:
         return _start_memtest(system.item, "Memtest86+", MEMTEST_ARGS)
     shim = secure_boot_start(system).shim if uses_shims else ""
     return _start_linux(system.item, system.label, system.kernel, system.initrd, system.args, shim)
+
+
+# The kernel unpacks the added file next to its own files. initrd.magic stands for all of them.
+ISO_WITH_ADDED_FILE = """:{label}
+imgfree
+echo Loading {name}
+echo This can take a few minutes, because the whole disc is copied into memory.
+echo
+kernel {kernel} initrd=initrd.magic {args} || goto failed
+initrd --name initrd {initrd} || goto failed
+initrd --name added {added} {place} || goto failed
+goto hand_over
+"""
+
+ISO_AS_DRIVE = """:{label}
+imgfree
+console ||
+echo Starting {name}
+sanboot --no-describe --drive 0x80 {disc} || goto failed
+goto theme
+"""
+
+
+def _iso_name(iso: Iso, start: Start) -> str:
+    return f"{start.icon}_iso-{iso.id}"
+
+
+def _iso_item(key: int, iso: Iso, start: Start) -> str:
+    facts = [("Loads from", f"This network, {format_size(iso.size // 1_000_000)}")]
+    if start.memory_gb:
+        facts.append(("Memory", f"{start.memory_gb} GB or more"))
+    description = (f"{start.family}, from an ISO file on this network." if start.kernel else
+                   "An ISO file that Boot-Anything does not know. Small tools often start this way, Linux rarely does.")
+    return _item(key, _iso_name(iso, start), iso.label, description, facts)
+
+
+def _start_iso(iso: Iso, start: Start) -> list[str]:
+    label = _iso_name(iso, start)
+    if not start.kernel:
+        return ISO_AS_DRIVE.format(label=label, name=iso.label, disc=disc_url(iso)).splitlines() + [""]
+    kernel, initrd = disc_url(iso, f"files/{start.kernel}"), disc_url(iso, f"files/{start.initrd}")
+    args = kernel_options(iso, start)
+    if start.added is None:
+        return _start_linux(label, iso.label, kernel, initrd, args)
+    name, place = start.added
+    return ISO_WITH_ADDED_FILE.format(label=label, name=iso.label, kernel=kernel, initrd=initrd, args=args,
+                                      added=disc_url(iso, name), place=place).splitlines() + [""]
 
 
 def _custom_name(index: int) -> str:
@@ -278,7 +327,8 @@ def _start_page(settings: Settings, offered: list[System], images: list[Image], 
 
 def render_menu(settings: Settings, ready: Collection[str], images: Sequence[Image] = (), mac: str = "",
                 game_files: Mapping[str, Sequence[GameFile]] = MappingProxyType({}),
-                once: OneTimeStart | None = None, plan: Plan | None = None, uses_shims: bool = False) -> str:
+                once: OneTimeStart | None = None, plan: Plan | None = None, uses_shims: bool = False,
+                isos: Sequence[Iso] = ()) -> str:
     """The menu for one computer, with the images and the chosen systems whose files are on this server.
 
     `once` is a one-time start from the dashboard, and `plan` an automatic install, which gets a page of its own.
@@ -306,6 +356,10 @@ def render_menu(settings: Settings, ready: Collection[str], images: Sequence[Ima
         if items:
             sections += _page(section.value, items)
             pages.append(section.value)
+    discs = [(iso, iso.start) for iso in isos if iso.start]
+    if discs:
+        sections += _page(ISO_PAGE, [_iso_item(key, iso, start) for key, (iso, start) in enumerate(discs, 1)])
+        pages.append(ISO_PAGE)
     if settings.custom:
         sections += _page(CUSTOM_PAGE, [_custom_item(i, s) for i, s in enumerate(settings.custom, 1)])
         pages.append(CUSTOM_PAGE)
@@ -317,6 +371,8 @@ def render_menu(settings: Settings, ready: Collection[str], images: Sequence[Ima
         starts += _start_app(system, game_files.get(system.id, ())) if system.kind is Kind.APP \
             else _start(system, uses_shims)
     starts += freeze_starts
+    for iso, start in discs:
+        starts += _start_iso(iso, start)
     for index, custom in enumerate(settings.custom, 1):
         starts += _start_linux(_custom_name(index), custom.label, custom.kernel, custom.initrd, custom.args)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import json
 import os
 import re
@@ -38,6 +39,11 @@ class CustomSystem:
     args: str = ""
 
 
+class BootMethod(str, enum.Enum):
+    PXE = "pxe"
+    HTTP = "http"
+
+
 @dataclass(frozen=True)
 class Settings:
     interface: str
@@ -53,6 +59,7 @@ class Settings:
     custom: tuple[CustomSystem, ...] = ()
     secure_boot: bool = False
     """Start UEFI computers with iPXE's officially signed files, so that Secure Boot can stay on."""
+    boot_method: BootMethod = BootMethod.PXE
 
 
 def _check_text(field: str, name: str, value: Any, limit: int, required: bool = True) -> str:
@@ -108,6 +115,13 @@ def parse(values: dict[str, Any]) -> Settings:
     if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,32}", interface):
         raise SettingsError("interface", "Choose a network.")
 
+    try:
+        boot_method = BootMethod(values.get("boot_method", BootMethod.PXE))
+    except ValueError as error:
+        raise SettingsError("boot_method", "Choose how PCs find Boot-Anything.") from error
+    if boot_method is BootMethod.HTTP and values.get("secure_boot"):
+        raise SettingsError("boot_method", "To use Secure Boot, choose “Answer PCs by itself”.")
+
     chosen = values.get("systems") or []
     unknown = [s for s in chosen if s not in BY_ID]
     if unknown:
@@ -141,6 +155,7 @@ def parse(values: dict[str, Any]) -> Settings:
         autostart_s=autostart_s,
         custom=custom,
         secure_boot=bool(values.get("secure_boot", False)),
+        boot_method=boot_method,
     )
 
 

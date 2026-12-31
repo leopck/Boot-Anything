@@ -1,0 +1,26 @@
+{
+  "onedrive": {
+    "label": "OneDrive",
+    "client_id": "",
+    "client_secret": "",
+    "scope": "Files.ReadWrite.AppFolder offline_access",
+    "device_code_url": "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode",
+    "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    "revoke_url": "",
+    "api_url": "https://graph.microsoft.com/v1.0",
+    "upload_url": ""
+  },
+  "google": {
+    "label": "Google Drive",
+    "client_id": "",
+    "client_secret": "",
+    "pc_client_id": "",
+    "pc_client_secret": "",
+    "scope": "https://www.googleapis.com/auth/drive.file",
+    "device_code_url": "https://oauth2.googleapis.com/device/code",
+    "token_url": "https://oauth2.googleapis.com/token",
+    "revoke_url": "https://oauth2.googleapis.com/revoke",
+    "api_url": "https://www.googleapis.com/drive/v3",
+    "upload_url": "https://www.googleapis.com/upload/drive/v3"
+  }
+}

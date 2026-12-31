@@ -79,6 +79,11 @@ DEBIAN_MIRROR = (
 )
 FEDORA_MIRROR = f"https://dl.fedoraproject.org/pub/fedora/linux/releases/{FEDORA}/Everything/x86_64/os"
 OPENSUSE_MIRROR = "https://download.opensuse.org/tumbleweed/repo/oss"
+# Boot-Anything Linux's own command line, COMMAND_LINE in linux/build.py. With Secure Boot off,
+# systemd's stub takes the one that iPXE passes instead of its own, so it has to say everything.
+LINUX_COMMAND_LINE = (
+    "console=tty0 quiet loglevel=3 fbcon=nodefer rdinit=/init kexec_load_disabled=0 usb-storage.delay_use=0"
+)
 
 
 def _local(system_id: str) -> dict[str, str]:
@@ -98,6 +103,13 @@ SYSTEMS: tuple[System, ...] = (
         "keyboard and touchpad.",
         **_local("debian-live"), args=f"{LIVE} fetch=${{files}}/debian-live/filesystem.squashfs",
         size_mb=3240, memory_gb=8, login="user / live", first_file="filesystem.squashfs",
+    ),
+    System(
+        "browser", Section.RUN, "globe", "Web browser",
+        "Firefox, straight away and without installing anything. Nothing is kept after it closes.",
+        kernel="${files}/browser/boot-anything-linux.efi",
+        args=f"{LINUX_COMMAND_LINE} boot-anything.start=browser boot-anything.server=${{base}}",
+        size_mb=540, memory_gb=4, needs_internet=True, first_file="browser.img", recommended=True,
     ),
     System(
         "alpine", Section.RUN, "alpine", "Alpine Linux",

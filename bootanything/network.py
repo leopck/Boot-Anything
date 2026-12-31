@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import platform
 import re
 import subprocess
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+WEB_TIMEOUT_S = 1
 # Interfaces that lead to containers, virtual machines or VPNs, never to a computer on a cable.
 VIRTUAL_PREFIXES = (
     "lo", "docker", "veth", "br-", "virbr", "vmnet", "vnic", "tun", "tap", "utun", "wg",
@@ -130,6 +133,17 @@ def find_reply_interface(interface: Interface) -> str | None:
         return match[1] if match else None
     routes = json.loads(_output("ip", "-j", "route", "get", neighbour) or "[]")
     return routes[0].get("dev") if routes else None
+
+
+def web_server_answers(interface: Interface, port: int) -> bool:
+    """Ask Boot-Anything through its LAN address, without using a proxy."""
+    try:
+        with closing(http.client.HTTPConnection(interface.address, port, timeout=WEB_TIMEOUT_S)) as connection:
+            connection.request("GET", "/health")
+            with connection.getresponse() as response:
+                return response.status == 200 and response.read(4) == b"ok\n"
+    except (OSError, http.client.HTTPException):
+        return False
 
 
 def parse_mac(text: str) -> str | None:

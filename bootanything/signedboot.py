@@ -12,14 +12,10 @@ from .secureboot import SecureBootError, SigningKey
 
 log = logging.getLogger(__name__)
 
-WIFI_FILE = "boot-anything-wifi.efi"
-"""The one-file Linux from linux/build.py, for computers without a network cable."""
-
 
 class SignedBoot:
     def __init__(self, tftp_folder: Path, data_folder: Path, boot_files: Path) -> None:
         self.folder = tftp_folder / secureboot.SIGNED_FOLDER
-        self.wifi_file = data_folder / WIFI_FILE
         self.problem = ""
         self._cache = data_folder / "cache"
         self._key_folder = data_folder / "key"
@@ -71,11 +67,20 @@ class SignedBoot:
             log.warning("Secure Boot: %s", error)
             self.problem = f"Boot-Anything's own programs could not be signed: {error}"
 
+    def sign_linux(self, program: Path) -> Path | None:
+        """A copy of Boot-Anything Linux signed with this server's key, or None without a key."""
+        key = self.key
+        if key is None:
+            return None
+        self._cache.mkdir(parents=True, exist_ok=True)
+        signed = self._cache / program.name
+        secureboot.sign_file(program, signed, key)
+        return signed
+
     def find_app(self, name: str) -> Path:
         """The folder with this app, signed if there is a key."""
         signed = self.folder / "apps"
         return signed if self.key and (signed / name).is_file() else self._boot_files / "apps"
 
     def state(self) -> dict[str, object]:
-        return {"is_ready": self.is_ready, "has_key": self.key is not None, "problem": self.problem,
-                "has_wifi_file": self.wifi_file.is_file()}
+        return {"is_ready": self.is_ready, "has_key": self.key is not None, "problem": self.problem}

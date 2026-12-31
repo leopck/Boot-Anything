@@ -1,0 +1,165 @@
+#!/bin/sh
+# shellcheck shell=dash
+# Browse the web: mount browser.img with memory on top, and run Firefox from it until it closes.
+# boot-anything-image finds the image next to the .efi file or downloads it, and checks every block
+# of it against the build. What the browser writes stays in memory and is thrown away when it closes.
+# shellcheck source=/dev/null
+. /bin/boot-anything-network
+
+ROOT=/run/browser
+IMAGE=$ROOT/image
+MEMORY=$ROOT/memory
+SYSTEM=$ROOT/system
+LOG=/run/browser.log
+TIMES=/run/browser-times.log
+NTP_GRACE_S=1
+CLOCK_POLLS=50
+DECADE_S=315360000
+# Any plain HTTP site that answers with its time, for networks that block NTP.
+TIME_URL=http://detectportal.firefox.com/success.txt
+
+note() {
+	local uptime
+	read -r uptime _ < /proc/uptime
+	echo "boot-anything-browser: $uptime $*" >> "$TIMES"
+}
+
+# The image stays mounted after the first start; only the memory on top is new every time.
+mount_image() {
+	local device
+	mountpoint -q "$IMAGE" && return 0
+	device=$(boot-anything-image open browser.img) || return 1
+	note "image opened"
+	mkdir -p "$IMAGE"
+	mount -t squashfs -o ro "$device" "$IMAGE" || return 1
+	note "image mounted"
+	# The kernel loads firmware from its own /lib/firmware, outside the browser's system.
+	mkdir -p /lib/firmware
+	mount -t overlay -o "lowerdir=/lib/firmware:$IMAGE/lib/firmware" overlay /lib/firmware
+}
+
+# Read the files that starting the browser needs, in the order the image stores them, while the
+# network comes up. Reading is the slow part on a USB stick.
+read_ahead() {
+	sed "s|^|$IMAGE/|" "$IMAGE/usr/share/boot-anything/start-order.txt" | xargs cat > /dev/null 2>&1
+}
+
+prepare_system() {
+	mkdir -p "$MEMORY" "$SYSTEM"
+	mount -t tmpfs -o mode=755 tmpfs "$MEMORY" || return 1
+	mkdir -p "$MEMORY/upper" "$MEMORY/work"
+	mount -t overlay -o "lowerdir=$IMAGE,upperdir=$MEMORY/upper,workdir=$MEMORY/work" overlay "$SYSTEM" || return 1
+	for folder in dev proc sys; do
+		mount --rbind "/$folder" "$SYSTEM/$folder" || return 1
+	done
+	# The same file, not a copy: the name servers may arrive after the browser has started.
+	: >> /etc/resolv.conf
+	: > "$SYSTEM/etc/resolv.conf"
+	mount --bind /etc/resolv.conf "$SYSTEM/etc/resolv.conf"
+}
+
+# Websites refuse a PC whose clock is years off. A clock between the day this Linux was built and
+# ten years later is good enough to start with: boot-anything-network asks NTP once the network is
+# up, and a web server's time follows when NTP stays silent, while the browser runs.
+clock_is_plausible() {
+	local built now
+	read -r built < /etc/boot-anything/built
+	now=$(date +%s)
+	[ "$now" -ge "$built" ] && [ "$now" -le $((built + DECADE_S)) ]
+}
+
+set_time_from_web() {
+	local date
+	date=$(wget -S -q -T 5 -O /dev/null "$TIME_URL" 2>&1 | sed -n 's/^ *Date: //p' | head -n 1)
+	[ -n "$date" ] && date -u -s "$date" -D '%a, %d %b %Y %H:%M:%S GMT' > /dev/null
+}
+
+correct_clock() {
+	wait_network 60 || return 1
+	sleep "$NTP_GRACE_S"
+	[ -e /run/network-clock ] || set_time_from_web
+}
+
+# Only a clock before the build date waits, for NTP or a web server, whichever answers first.
+wait_for_clock() {
+	local polls=$CLOCK_POLLS
+	set_time_from_web &
+	while ! clock_is_plausible && [ ! -e /run/network-clock ] && [ "$polls" -gt 0 ]; do
+		sleep 0.1
+		polls=$((polls - 1))
+	done
+	note "clock set"
+}
+
+# With a cable plugged in, the browser starts before the network is up, and notices when it is
+# there. Wi-Fi may need the screen, to choose a network or because a saved password is wrong.
+network_comes_by_itself() {
+	local carrier
+	wait_network 1 && return 0
+	[ -e /run/ask-network ] && return 1
+	for carrier in /sys/class/net/*/carrier; do
+		[ -e "${carrier%/carrier}/wireless" ] && continue
+		[ "$(cat "$carrier" 2>/dev/null)" = 1 ] && return 0
+	done
+	return 1
+}
+
+# The firmware's language, such as "de-DE", for the keyboard and the languages asked of websites.
+firmware_language() {
+	local variable
+	for variable in /sys/firmware/efi/efivars/PlatformLang-*; do
+		[ -f "$variable" ] && dd if="$variable" bs=1 skip=4 2>/dev/null | tr -d '\000'
+		return
+	done
+}
+
+# The browser's system becomes the root of new mount and PID namespaces, as switch_root would
+# make it, but without deleting this system's files. Firefox's sandbox needs that: Linux lets no
+# chrooted process create the user namespaces it isolates websites with. Every process of it
+# ends when start-browser ends.
+run_system() {
+	# shellcheck disable=SC2016 # The inner shell expands $0.
+	unshare --mount --pid --fork sh -c 'cd "$0" && mount --move . / && exec chroot . /sbin/start-browser' "$SYSTEM"
+}
+
+stop_system() {
+	cp "$SYSTEM/tmp/browser.log" "$LOG" 2>/dev/null
+	umount -l "$SYSTEM"
+	umount -l "$MEMORY"
+}
+
+main() {
+	local reader
+	note "starting"
+	say globe "Opening the browser" "Starting Firefox."
+	mount_image || return 1
+	read_ahead &
+	reader=$!
+	# Joining may need the screen for the Wi-Fi page, so it comes first unless it needs nobody.
+	if ! clock_is_plausible || ! network_comes_by_itself; then
+		if ! network_join; then
+			kill "$reader" 2>/dev/null
+			return 1
+		fi
+		note "network joined"
+		say globe "Opening the browser" "Starting Firefox."
+		clock_is_plausible || wait_for_clock
+	fi
+	correct_clock &
+	modprobe -q efivarfs && mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+	prepare_system || { stop_system; return 1; }
+	note "system prepared"
+	case "$BOOT_ANYTHING_URL" in
+	""|about:*) ;;
+	# A first page that opens too early shows an error, and stays that way.
+	*) network_join || { stop_system; return 1; } ;;
+	esac
+	BOOT_ANYTHING_LANGUAGE=$(firmware_language)
+	export BOOT_ANYTHING_LANGUAGE
+	run_system
+	kill "$reader" 2>/dev/null
+	stop_system
+}
+
+load_settings
+main

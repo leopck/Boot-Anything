@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import lzma
 import shutil
 import struct
 import sys
@@ -131,11 +130,12 @@ class ImageTest(unittest.TestCase):
         self.assertLess(archive.index(b"lib/firmware\0"), archive.index(b"lib/firmware/x.bin\0"))
         self.assertTrue(archive.rstrip(b"\0").endswith(b"TRAILER!!!"))
 
-    def test_compressed_archive_uses_a_check_the_kernel_knows(self) -> None:
-        packed = build.compress(b"x" * 1000)
-        self.assertEqual(packed[:6], b"\xfd7zXZ\0")
-        self.assertEqual(lzma.decompress(packed), b"x" * 1000)
-        self.assertEqual(packed[7] & 0x0F, 1)  # CRC32
+    @unittest.skipIf(sys.version_info < (3, 14), "The Linux builder uses Python 3.14's zstd.")
+    def test_kernel_can_unpack_a_zstd_archive(self) -> None:
+        from compression import zstd
+
+        archive = build.cpio(build.Tree())
+        self.assertEqual(zstd.decompress(build.compress(archive)), archive)
 
     def test_new_sections_follow_the_stub_and_grow_the_image(self) -> None:
         from tests.test_secureboot import tiny_pe

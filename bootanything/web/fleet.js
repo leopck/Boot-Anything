@@ -54,7 +54,8 @@ export function computerExtras(page, computer) {
       ? startForm(page, computer)
       : h("div", { class: "row-actions flush" },
         h("button", { class: "quiet", id: `once-${computer.mac}`, onclick: () => { starting = { mac: computer.mac, target: startTargets(state)[0][0], wake: true }; redraw(); } }, "Start once…"),
-        h("button", { class: "quiet", id: `wake-${computer.mac}`, onclick: () => call("wake") }, "Wake")),
+        h("button", { class: "quiet", id: `wake-${computer.mac}`, onclick: () => call("wake") }, "Wake"),
+        hardware && h("a", { class: "button quiet", id: `report-${computer.mac}`, href: `/report?pc=${computer.mac}`, target: "_blank" }, "Save PC report")),
     hardware && details(`hardware-${computer.mac}`, "Hardware", hardwareTable(hardware)),
   ];
 }
@@ -174,11 +175,19 @@ function ruleForm({ state, act, redraw }) {
 
 // Computers elsewhere
 
-export function stickHelp() {
-  return h("section", {}, h("h2", {}, "No network boot?"),
-    h("p", { class: "muted" }, "Start from a USB stick instead. It finds this server even when its address changes."),
-    h("p", {}, h("a", { class: "button", href: "/api/stick.img", id: "stick" }, "Download the stick")),
-    h("p", { class: "hint" }, "Write the file to an empty stick with balenaEtcher or a similar program. Everything on the stick is replaced."));
+const LATEST = "https://github.com/leopck/Boot-Anything/releases/latest/download/boot-anything-stick.img";
+
+export function stickHelp({ state }) {
+  const isHere = state.systems.some((system) => system.id === "browser" && system.download?.state === "ready");
+  return h("section", {}, h("h2", {}, "Start from a USB stick"),
+    h("p", { class: "muted" }, "Opens a web browser on any PC, and starts systems from your cloud or this server. Works with a cable or Wi-Fi."),
+    h("p", {}, h("a", { class: "button", href: isHere ? "/api/linux-stick.img" : LATEST, id: "linux-stick" }, "Download the stick")),
+    h("p", { class: "hint" }, isHere ? "It already knows this server’s address."
+      : "This one comes from GitHub. Add “Web browser” under Settings, and this server makes one that knows its address."),
+    h("p", { class: "muted" }, "PC without network boot? The small stick opens the network boot menu, with Windows and the games. It needs a cable."),
+    h("p", {}, h("a", { class: "button", href: "/api/stick.img", id: "stick" }, "Download the small stick")),
+    state.settings.boot_method === "http" && h("p", { class: "hint" }, "Make a new stick if this server’s address changes."),
+    h("p", { class: "hint" }, "Write the file to a stick with balenaEtcher or a similar program. Everything on the stick is replaced. Secure Boot must be off."));
 }
 
 export function internetSection({ state, act }) {
@@ -208,7 +217,7 @@ export function internetSection({ state, act }) {
       h("button", { class: "quiet", id: `remote-remove-${link.id}`, onclick: () => confirm(`Remove ${link.name}? Its stick stops working at once.`) && act(`/api/remote/links/${link.id}/remove`) }, "Remove"))))));
 }
 
-// Secure Boot and Wi-Fi
+// Secure Boot
 
 export function secureBootSection({ state, act }) {
   const { is_ready, has_key, problem } = state.secure_boot;
@@ -224,11 +233,4 @@ export function secureBootSection({ state, act }) {
           h("a", { href: "https://github.com/leopck/Boot-Anything/blob/main/docs/secure-boot.md#your-own-key", target: "_blank", rel: "noreferrer" }, "How a computer gets to trust it")))
       : h("div", {}, h("p", { class: "muted" }, "Computers with Secure Boot on show a plain menu. To get the graphical one, make a key and let each computer trust it once."),
         h("button", { id: "make-key", onclick: () => act("/api/secure-boot/key") }, "Make a key")));
-}
-
-export function wifiHelp({ state }) {
-  return h("section", {}, h("h2", {}, "No cable?"),
-    h("p", { class: "muted" }, "A small Linux on a USB stick can join your Wi-Fi and start Ubuntu from this server. Windows and the games need a cable."),
-    h("p", {}, h("a", { class: state.secure_boot.has_wifi_file ? "button" : "", href: state.secure_boot.has_wifi_file ? "/boot/boot-anything-wifi.efi" : "https://github.com/leopck/Boot-Anything/blob/main/docs/wifi.md" },
-      state.secure_boot.has_wifi_file ? "Download the Wi-Fi file" : "How to set it up")));
 }

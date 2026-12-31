@@ -15,7 +15,7 @@ second=0
 # The network adapter's driver loads once the bus driver below it has.
 while [ ! -e /sys/class/net/eth0 ] && [ "$second" -lt 30 ]; do
 	cat /sys/bus/*/devices/*/modalias | sort -u | xargs modprobe -a -q 2>/dev/null
-	sleep 1
+	sleep 0.1
 	second=$((second + 1))
 done
 ip link set eth0 up
@@ -42,11 +42,11 @@ hostapd -B /run/hostapd.conf > /dev/ttyS0 2>&1
 second=0
 until [ -e /sys/class/net/eth0/master ] || [ "$second" -ge 30 ]; do
 	brctl addif br0 eth0 2>/dev/null
-	sleep 1
+	sleep 0.1
 	second=$((second + 1))
 done
 ip link set br0 up
 echo "boot-anything-test-ap: access point \"$SSID\" ($management) on wlan1, bridged to eth0" > /dev/ttyS0
 # The client's log and a shell, for following a test on the serial port.
-tail -F /run/boot-anything-wifi.log > /dev/ttyS0 2>/dev/null &
+tail -F /run/network.log /run/home.log > /dev/ttyS0 2>/dev/null &
 setsid sh -c 'exec sh < /dev/ttyS0 > /dev/ttyS0 2>&1' &

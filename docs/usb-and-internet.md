@@ -8,6 +8,22 @@ Network boot needs a PC whose firmware can start from the network, and a Boot-An
 
 All three need a UEFI PC with Secure Boot turned off, and a network cable. PCs cannot reach Boot-Anything over Wi-Fi this way.
 
+## Start from a web address on your network
+
+Choose **PCs open a web address** in the first setup step if you cannot run dnsmasq, already have a boot server, or just want to use sticks. The router still gives PCs their addresses. Boot-Anything needs no administrator password and opens no DHCP or TFTP ports. Use this only on a trusted network: HTTP does not protect the files from changes on the way.
+
+Run `./start.sh` without installing dnsmasq. With Docker Compose, you can remove `NET_BIND_SERVICE`, `NET_ADMIN`, `NET_RAW`, `CHOWN` and `KILL` from `cap_add` in `compose.yaml`, then run `docker compose up -d`. Restore them before switching back to **Answer PCs by itself**.
+
+1. Connect the PC by cable. Turn off Secure Boot. If Windows uses BitLocker, have the recovery key ready before changing this.
+2. In the PC's firmware setup, look for **HTTP Boot** and a field called **URI**. Type the complete address from the dashboard, for example `http://192.168.1.20:8080/boot/ipxe.efi`. Save it and choose **HTTP Boot (IPv4)** in the boot menu.
+3. The PC loads iPXE, then `autoexec.ipxe` from the same folder, then the graphical menu. Only some UEFI PCs let you type an address. If yours does not, use a stick or a router that can send the address.
+
+**On a router or DHCP server:** match PCs whose vendor class (option 60) starts with `HTTPClient`. Reply with vendor class `HTTPClient` and the full address above as the boot file name (option 67). Do not give that address to every PC or to iPXE itself. Ordinary PXE firmware expects a TFTP file instead.
+
+Reserve the server's address on the router. If it changes, update the URI and make a new stick. Allow TCP port 8080 (or the port you chose) through the server's firewall. **Ready** means the website answers at its address on the chosen network. It cannot tell whether the PC's firmware supports HTTP Boot or the firewall lets that PC through.
+
+Tested with a virtual PC (QEMU, Debian OVMF 2026.11): the address alone opened the graphical menu. In a separate test, a Linux container running as an ordinary user without `NET_ADMIN` served iPXE, its script and the menu.
+
 ## Make a USB stick
 
 1. On the dashboard, under **No network boot?**, press **Download the stick**. You get a 64 MB file called `boot-anything-this-network.img`.
@@ -21,7 +37,7 @@ The stick holds two files on a small FAT partition, which Windows, macOS and Lin
 | `EFI/BOOT/BOOTX64.EFI` | iPXE with Boot-Anything's graphical menu and its own network drivers |
 | `EFI/BOOT/autoexec.ipxe` | A short script that finds the Boot-Anything server |
 
-The script first asks the network who answers network boot. When Boot-Anything runs on that network, it answers, and the stick uses whatever address the server has today. If nobody answers, the stick tries the addresses that were written on it, in order. If the server got a new address and network boot is paused, open `autoexec.ipxe` in a text editor and add a `set base` line and a `chain` line like the ones that are there.
+With **Answer PCs by itself**, the stick first asks who answers network boot. If Boot-Anything answers, the stick uses whatever address the server has today. If nobody answers, the stick tries the addresses written on it in order. With **PCs open a web address**, the stick goes straight to the saved address.
 
 ### Which network adapters work
 

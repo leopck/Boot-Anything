@@ -138,6 +138,18 @@ class Computers:
             computer = self._step(mac, Stage.STARTED)
             computer.address, computer.system = address, name[:80]
 
+    def request_iso_file(self, mac: str, address: str, label: str, is_first_part: bool) -> None:
+        """A computer asked for a part of an ISO file. The menu loads the kernel and the initrd; whatever
+        comes after them is for the system on the disc."""
+        with self._lock:
+            known = self._by_mac.get(mac)
+            stage = Stage.LOADING if is_first_part else Stage.STARTED
+            if known and known.system == label and known.stage >= stage:
+                known.seen_at = time.time()
+                return
+            computer = self._step(mac, stage)
+            computer.address, computer.system = address, label
+
     def start_image(self, mac: str, address: str, name: str) -> None:
         """The menu starts Windows from a network disk."""
         with self._lock:
